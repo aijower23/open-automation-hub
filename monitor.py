@@ -34,14 +34,14 @@ def notify(message):
             raise RuntimeError('Telegram rejected notification')
 
 
-def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None):
+def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None, new_items=False):
     data = fetcher(url)
     if len(data) > 5_000_000:
         raise ValueError('Response exceeds 5 MB')
     key = url
     if pattern is not None:
         matches = [match.group(0) for match in re.finditer(pattern, data.decode('utf-8'))]
-        if not matches:
+        if not matches and not new_items:
             raise ValueError('Monitoring pattern matched no content')
         data = json.dumps(matches, ensure_ascii=False).encode('utf-8')
         key = json.dumps([url, pattern])
@@ -52,6 +52,24 @@ def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=No
         data = json.dumps(value, sort_keys=True, ensure_ascii=False,
                           separators=(',', ':'), allow_nan=False).encode('utf-8')
         key = json.dumps([url, 'json', json_path])
+    if new_items:
+        if json_path is not None:
+            items = json.loads(data)
+            if not isinstance(items, list):
+                raise ValueError('New-item monitoring requires a JSON array')
+        elif pattern is not None:
+            items = matches
+        else:
+            raise ValueError('New-item monitoring requires structured extraction')
+        encoded = {json.dumps(item, sort_keys=True, ensure_ascii=False,
+                              allow_nan=False) for item in items}
+        key = json.dumps([key, 'new_items'])
+        if key in state:
+            added = sorted(encoded - set(state[key]))
+            if added:
+                notifier(f'New entries ({len(added)}): {url}')
+        state[key] = sorted(encoded)
+        return
     digest = fingerprint(data)
     if key in state and state[key] != digest:
         notifier(f'Website changed: {url}')
@@ -91,6 +109,11 @@ def validate_config(config):
         if any(type(part) not in (str, int) or
                (type(part) is int and part < 0) for part in path):
             raise ValueError('JSON path segments must be strings or non-negative integers')
+    item_urls = config.get('new_items', [])
+    if not isinstance(item_urls, list) or any(
+            not isinstance(url, str) or (url not in patterns and url not in paths)
+            for url in item_urls):
+        raise ValueError('new_items must list URLs with regex or JSON extraction')
     return interval
 
 
@@ -110,7 +133,8 @@ def main():
         for url in config['urls']:
             try:
                 check(url, state, pattern=config.get('patterns', {}).get(url),
-                      json_path=config.get('json_paths', {}).get(url))
+                      json_path=config.get('json_paths', {}).get(url),
+                      new_items=url in config.get('new_items', []))
                 temp = path.with_name(path.name + '.tmp')
                 temp.write_text(json.dumps(state, indent=2))
                 temp.replace(path)
