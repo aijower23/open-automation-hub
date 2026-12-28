@@ -156,3 +156,7 @@ docker run --rm --mount type=bind,source="$(pwd)/data",target=/data open-automat
 ```
 
 Omit --once for continuous polling. Supply notification credentials using a private environment file outside the repository. The container runs as a non-root user.
+
+## Local browser editor
+
+Run `python editor.py` and open http://127.0.0.1:8765. Add website, regex, JSON API or RSS/Atom workflows using the form. Advanced options remain editable in the JSON panel. Restart the monitor after saving. This is a single-user local editor, not a hosted service or drag-and-drop workflow builder. Do not expose it through a proxy or public port.
