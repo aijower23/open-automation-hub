@@ -11,7 +11,7 @@ An early-stage, self-hosted Python toolkit for monitoring websites and automatin
 
 The project is site-independent. Its long-term goal is a modular, self-hosted automation toolkit with configurable triggers, filters and actions. These use cases are examples, not guaranteed compatibility with every website.
 
-## Current features (v0.2 preview)
+## Current features (v0.2.0 release candidate 1)
 
 - Monitor multiple HTTP/HTTPS URLs at configurable intervals.
 - Detect response-body changes using SHA-256 fingerprints.
@@ -40,11 +40,11 @@ cp config.example.json config.json
 python3 monitor.py
 ```
 
-Edit `config.json` to choose URLs and the polling interval (minimum 30 seconds). The first successful check establishes a baseline. Stop the monitor with Ctrl+C.
+Edit `config.json` to choose URLs and the polling interval (minimum 30 seconds). Run `python monitor.py --check-config` to validate it without fetching URLs, and `python monitor.py --version` to show the installed version. The first successful check establishes a baseline. Stop the monitor with Ctrl+C.
 
 ## Scheduled execution
 
-Run `python monitor.py --once` for a single polling cycle, suitable for cron or Task Scheduler. Use `--config PATH` and `--state PATH` to isolate separate workflows. Keep custom local configuration and state files outside the repository. A failed check returns exit code 1 in one-shot mode.
+Run `python monitor.py --once` for a single polling cycle, suitable for cron or Task Scheduler. Use `--config PATH` and `--state PATH` to isolate separate workflows. Keep custom local configuration and state files outside the repository. A failed check returns exit code 1 in one-shot mode; an invalid configuration or state file returns exit code 2.
 
 ## Selective monitoring
 
@@ -116,7 +116,7 @@ Add `"new_items": ["https://example.com/api/status"]` to the JSON example above 
 
 ### Filtering and notification details
 
-For URLs in `new_items`, optionally configure `"item_filters": {"https://example.com/api/status": "(?i)available"}` to include only entries whose JSON representation matches the expression. Set `"include_details": true` to include previews of up to ten new entries in each notification. Keep this disabled for sensitive data. Filters use trusted Python regular expressions, not numeric comparisons.
+For URLs in `new_items`, optionally configure `"item_filters": {"https://example.com/api/status": "(?i)available"}` to include only entries whose JSON representation matches the expression. Set `"include_details": true` to include previews of up to ten new entries in each notification. Keep this disabled for sensitive data. Text filters use trusted Python regular expressions. Use numeric conditions (below) for price thresholds.
 
 ## RSS and Atom
 
@@ -165,3 +165,13 @@ Run `python editor.py` and open http://127.0.0.1:8765. Create and edit website, 
 ### Integration tests
 
 The test suite includes real local HTTP requests, CLI runs and configuration form submissions. An optional Playwright browser smoke test is run by GitHub Actions; it needs Chromium and Playwright only for development. External notification providers need user-supplied credentials and are unit-tested with mocks, not live accounts.
+
+## Upgrading from v0.1
+
+1. Stop the monitor and back up your local `config.json` and `state.json`.
+2. Download the new source version, keeping your private configuration and state separate.
+3. Run `python monitor.py --version` and `python monitor.py --check-config`.
+4. Start the monitor with the existing state. Unchanged whole-page workflows keep their baseline; new extraction rules establish a fresh baseline on their first successful check.
+5. If notification credentials are configured, verify delivery in a test workflow before relying on it.
+
+This release candidate is intended for evaluation. Third-party notification delivery requires a live account test; browser-rendered websites and arbitrary multi-step automations are not supported yet.
