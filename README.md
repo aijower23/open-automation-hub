@@ -2,6 +2,15 @@
 
 An early-stage, self-hosted Python toolkit for monitoring websites and automating notifications. The goal is to make small automation workflows accessible without a paid platform.
 
+## Use cases
+
+- Track price and availability changes across online stores.
+- Monitor public job listings, announcements and property listings.
+- Watch documentation, release notes and public status pages.
+- Detect changes in public HTTP API responses.
+
+The project is site-independent. Its long-term goal is a modular, self-hosted automation toolkit with configurable triggers, filters and actions. These use cases are examples, not guaranteed compatibility with every website.
+
 ## Current features (prototype v0.1)
 
 - Monitor multiple HTTP/HTTPS URLs at configurable intervals.
@@ -68,7 +77,9 @@ By default the prototype compares entire response bodies, so dynamic content can
 
 ## Roadmap
 
-- Selective HTML monitoring and filtering
+- Structured HTML and JSON extraction
+- New-item detection and configurable filters
+- One-shot execution for external schedulers
 - Structured API data processing
 - Additional notification providers
 - Configurable automation workflows
