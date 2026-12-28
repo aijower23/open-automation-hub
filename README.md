@@ -116,3 +116,19 @@ Add `"new_items": ["https://example.com/api/status"]` to the JSON example above 
 ### Filtering and notification details
 
 For URLs in `new_items`, optionally configure `"item_filters": {"https://example.com/api/status": "(?i)available"}` to include only entries whose JSON representation matches the expression. Set `"include_details": true` to include previews of up to ten new entries in each notification. Keep this disabled for sensitive data. Filters use trusted Python regular expressions, not numeric comparisons.
+
+## RSS and Atom
+
+Add a feed URL to both `urls` and `feeds`. Add it to `new_items` to receive notifications only for newly appearing entries. RSS 2.0 and Atom are supported; entries are compared using their available ID, GUID, title and link fields. Changes to those fields can count as new entries.
+
+## Numeric conditions
+
+For a JSON array monitored in new-item mode, add a condition such as:
+
+```json
+"numeric_filters": {
+  "https://example.com/api/items": {"path": ["price"], "op": "lt", "value": 100}
+}
+```
+
+Operators: lt, le, eq, ge, gt. Missing or non-numeric values are excluded. This is a configuration fragment; the URL must also appear in urls, json_paths and new_items.
