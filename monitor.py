@@ -4,6 +4,7 @@ import os
 import time
 import logging
 import re
+import argparse
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode, urlsplit
@@ -78,23 +79,32 @@ def validate_config(config):
 
 
 def main():
+    parser = argparse.ArgumentParser(description='Monitor HTTP resources for changes')
+    parser.add_argument('--once', action='store_true', help='Run one polling cycle and exit')
+    parser.add_argument('--config', type=Path, default=Path('config.json'))
+    parser.add_argument('--state', type=Path, default=Path('state.json'))
+    args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
-    config = json.loads(Path('config.json').read_text())
+    config = json.loads(args.config.read_text(encoding='utf-8'))
     interval = validate_config(config)
-    path = Path('state.json')
+    path = args.state
     state = json.loads(path.read_text()) if path.exists() else {}
     while True:
+        failed = False
         for url in config['urls']:
             try:
                 check(url, state, pattern=config.get('patterns', {}).get(url))
-                temp = path.with_suffix('.tmp')
+                temp = path.with_name(path.name + '.tmp')
                 temp.write_text(json.dumps(state, indent=2))
                 temp.replace(path)
                 logging.info('Check completed')
             except Exception as exc:
+                failed = True
                 logging.warning('Check failed (%s)', type(exc).__name__)
+        if args.once:
+            return int(failed)
         time.sleep(interval)
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
