@@ -87,3 +87,18 @@ class MonitorTests(unittest.TestCase):
             check('url', state, lambda _: body, messages.append,
                   json_path=[], new_items=True)
         self.assertEqual(len(messages), 1)
+
+    def test_filtered_entries_with_details(self):
+        state, messages = {}, []
+        for body in (b'[]', b'["other"]', b'["other","wanted item"]'):
+            check('url', state, lambda _: body, messages.append,
+                  json_path=[], new_items=True, item_filter='wanted',
+                  include_details=True)
+        self.assertEqual(len(messages), 1)
+        self.assertIn('wanted item', messages[0])
+        self.assertNotIn('other', messages[0])
+
+    def test_filter_requires_new_item_mode(self):
+        url = 'https://example.com'
+        with self.assertRaises(ValueError):
+            validate_config({'urls': [url], 'item_filters': {url: 'wanted'}})
