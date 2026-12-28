@@ -39,3 +39,17 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check('https://example.com', state, lambda _: b'x' * 5_000_001)
         self.assertEqual(state, {})
+
+    def test_selective_monitoring(self):
+        state, messages = {}, []
+        url = 'https://example.com'
+        for body in (b'noise1 <price>10</price>', b'noise2 <price>10</price>',
+                     b'noise3 <price>20</price>'):
+            check(url, state, lambda _: body, messages.append, pattern=r'<price>\d+</price>')
+        self.assertEqual(len(messages), 1)
+
+    def test_missing_pattern_preserves_state(self):
+        state = {}
+        with self.assertRaises(ValueError):
+            check('url', state, lambda _: b'no match', pattern='price')
+        self.assertEqual(state, {})
