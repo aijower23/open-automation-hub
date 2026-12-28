@@ -132,3 +132,27 @@ For a JSON array monitored in new-item mode, add a condition such as:
 ```
 
 Operators: lt, le, eq, ge, gt. Missing or non-numeric values are excluded. This is a configuration fragment; the URL must also appear in urls, json_paths and new_items.
+
+## Notification channels
+
+Set the environment variable `OAH_NOTIFICATION_CHANNEL` to one of:
+
+| Channel | Environment variables |
+| --- | --- |
+| telegram (default) | TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID |
+| console | None |
+| email | SMTP_HOST, SMTP_FROM, SMTP_TO; optional SMTP_PORT (465), SMTP_USER and SMTP_PASSWORD |
+| discord | DISCORD_WEBHOOK_URL |
+| webhook | OAH_WEBHOOK_URL |
+
+Email uses implicit TLS. Webhooks require HTTPS and receive a JSON object with a message field (Discord receives content instead). One channel is selected per process. Never commit credentials or webhook URLs.
+
+## Docker
+
+Build with `docker build -t open-automation-hub .`. Create a local data directory containing config.json and grant container UID 10001 write access to that directory. Run:
+
+```sh
+docker run --rm --mount type=bind,source="$(pwd)/data",target=/data open-automation-hub --once
+```
+
+Omit --once for continuous polling. Supply notification credentials using a private environment file outside the repository. The container runs as a non-root user.
