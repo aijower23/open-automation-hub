@@ -8,6 +8,9 @@ import argparse
 import xml.etree.ElementTree as ET
 import operator
 import math
+import smtplib
+import ssl
+from email.message import EmailMessage
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode, urlsplit
@@ -24,7 +27,7 @@ def fetch(url):
         return response.read(5_000_001)
 
 
-def notify(message):
+def notify_telegram(message):
     token, chat = os.getenv('TELEGRAM_BOT_TOKEN'), os.getenv('TELEGRAM_CHAT_ID')
     if not token and not chat:
         print(message, flush=True)
@@ -35,6 +38,47 @@ def notify(message):
     with urlopen(f'https://api.telegram.org/bot{token}/sendMessage', data=payload, timeout=20) as response:
         if not json.load(response).get('ok'):
             raise RuntimeError('Telegram rejected notification')
+
+
+def post_json(url, payload):
+    parts = urlsplit(url)
+    if parts.scheme != 'https' or not parts.hostname or parts.username is not None:
+        raise ValueError('Webhook must be an HTTPS URL without user credentials')
+    request = Request(url, data=json.dumps(payload).encode(),
+                      headers={'Content-Type': 'application/json'}, method='POST')
+    with urlopen(request, timeout=20) as response:
+        if not 200 <= response.status < 300:
+            raise RuntimeError('Webhook rejected notification')
+
+
+def notify_email(message):
+    host, sender, recipient = (os.environ[k] for k in
+                               ('SMTP_HOST', 'SMTP_FROM', 'SMTP_TO'))
+    email = EmailMessage()
+    email['From'], email['To'], email['Subject'] = sender, recipient, 'Open Automation Hub'
+    email.set_content(message)
+    with smtplib.SMTP_SSL(host, int(os.getenv('SMTP_PORT', '465')),
+                          timeout=20, context=ssl.create_default_context()) as client:
+        if os.getenv('SMTP_USER'):
+            client.login(os.environ['SMTP_USER'], os.environ['SMTP_PASSWORD'])
+        client.send_message(email)
+
+
+def notify(message):
+    channel = os.getenv('OAH_NOTIFICATION_CHANNEL', 'telegram')
+    if channel == 'telegram':
+        notify_telegram(message)
+    elif channel == 'console':
+        print(message, flush=True)
+    elif channel == 'email':
+        notify_email(message)
+    elif channel == 'discord':
+        post_json(os.environ['DISCORD_WEBHOOK_URL'],
+                  {'content': message[:1900], 'allowed_mentions': {'parse': []}})
+    elif channel == 'webhook':
+        post_json(os.environ['OAH_WEBHOOK_URL'], {'message': message})
+    else:
+        raise ValueError('Unknown notification channel')
 
 
 def feed_entries(data):
