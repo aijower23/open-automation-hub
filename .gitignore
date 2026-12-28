@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local monitor configuration and state
+/config.json
+/state.json
+/state.tmp
