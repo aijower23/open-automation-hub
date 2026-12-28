@@ -108,3 +108,7 @@ For a JSON endpoint, add a configuration entry such as:
 ```
 
 Use string keys for objects and non-negative integer indices for arrays. An empty path monitors the entire JSON document. Object key order and whitespace do not trigger notifications. Missing paths fail the check without replacing the baseline. Do not combine a regex pattern and a JSON path for the same URL. The example endpoint is illustrative.
+
+## New-entry detection
+
+Add `"new_items": ["https://example.com/api/status"]` to the JSON example above when the selected value is an array. This mode also supports regex matches. It compares unique complete entries against the previous successful snapshot and notifies only when entries appear. Reordering and removal alone do not notify. An entry that disappears and later returns counts as new. The initial snapshot does not notify. Empty extraction results are accepted in this mode; a broken regex may therefore resemble an empty list. Notifications currently contain the count and source URL, not individual entry details.
