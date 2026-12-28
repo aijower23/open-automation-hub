@@ -11,13 +11,16 @@ An early-stage, self-hosted Python toolkit for monitoring websites and automatin
 
 The project is site-independent. Its long-term goal is a modular, self-hosted automation toolkit with configurable triggers, filters and actions. These use cases are examples, not guaranteed compatibility with every website.
 
-## Current features (prototype v0.1)
+## Current features (v0.2 preview)
 
 - Monitor multiple HTTP/HTTPS URLs at configurable intervals.
 - Detect response-body changes using SHA-256 fingerprints.
 - Send change notifications to the terminal or optionally Telegram.
 - Persist fingerprints locally across restarts.
-- No third-party Python dependencies.
+- Selective text, JSON API and RSS/Atom monitoring with new-entry detection.
+- Text and numeric entry filters, optional previews and multiple notification providers.
+- Local four-step workflow editor and Docker image.
+- No third-party runtime Python dependencies.
 
 ## Quick start
 
@@ -77,16 +80,14 @@ python -m unittest discover -s tests -v
 
 ## Limitations
 
-By default the prototype compares entire response bodies, so dynamic content can trigger false positives. Optional regex patterns can reduce this noise. It does not render JavaScript, extract individual products, or provide a graphical interface. It is intended for local, single-process use. Monitor only permitted URLs and respect site terms and rate limits.
+By default the prototype compares entire response bodies, so dynamic content can trigger false positives. Optional regex patterns can reduce this noise. It does not render JavaScript or automatically infer product data; users configure extraction rules. It is intended for local, single-process use. Monitor only permitted URLs and respect site terms and rate limits.
 
 ## Roadmap
 
-- Structured HTML and JSON extraction
-- New-item detection and configurable filters
-- Structured API data processing
-- Additional notification providers
-- Configurable automation workflows
-- Web dashboard
+- Structured HTML selectors and optional JavaScript rendering
+- Stable entry identifiers and persistent event history
+- Multiple actions per workflow and independent schedules
+- Dashboard with execution controls and status
 
 ## Contributing
 
@@ -159,4 +160,8 @@ Omit --once for continuous polling. Supply notification credentials using a priv
 
 ## Local browser editor
 
-Run `python editor.py` and open http://127.0.0.1:8765. Add website, regex, JSON API or RSS/Atom workflows using the form. Advanced options remain editable in the JSON panel. Restart the monitor after saving. This is a single-user local editor, not a hosted service or drag-and-drop workflow builder. Do not expose it through a proxy or public port.
+Run `python editor.py` and open http://127.0.0.1:8765. Create and edit website, regex, JSON API or RSS/Atom workflows using four connected form sections: source, extraction, trigger/filter and notification. Set text or numeric conditions for new entries, and adjust the polling interval or preview settings. Expand saved workflows to edit or remove them (at least one valid URL must remain). Advanced JSON remains available. Notifications use the channel configured in the monitor process environment. Restart the monitor after saving. This is a single-user linear workflow editor, not a hosted service or arbitrary drag-and-drop graph builder. Do not expose it through a proxy or public port.
+
+### Integration tests
+
+The test suite includes real local HTTP requests, CLI runs and configuration form submissions. An optional Playwright browser smoke test is run by GitHub Actions; it needs Chromium and Playwright only for development. External notification providers need user-supplied credentials and are unit-tested with mocks, not live accounts.
