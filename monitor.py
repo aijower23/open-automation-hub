@@ -34,7 +34,7 @@ def notify(message):
             raise RuntimeError('Telegram rejected notification')
 
 
-def check(url, state, fetcher=fetch, notifier=notify, pattern=None):
+def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None):
     data = fetcher(url)
     if len(data) > 5_000_000:
         raise ValueError('Response exceeds 5 MB')
@@ -45,6 +45,13 @@ def check(url, state, fetcher=fetch, notifier=notify, pattern=None):
             raise ValueError('Monitoring pattern matched no content')
         data = json.dumps(matches, ensure_ascii=False).encode('utf-8')
         key = json.dumps([url, pattern])
+    if json_path is not None:
+        value = json.loads(data)
+        for part in json_path:
+            value = value[part]
+        data = json.dumps(value, sort_keys=True, ensure_ascii=False,
+                          separators=(',', ':'), allow_nan=False).encode('utf-8')
+        key = json.dumps([url, 'json', json_path])
     digest = fingerprint(data)
     if key in state and state[key] != digest:
         notifier(f'Website changed: {url}')
@@ -75,6 +82,15 @@ def validate_config(config):
         if url not in urls or not isinstance(pattern, str) or not pattern:
             raise ValueError('Each pattern must belong to a configured URL')
         re.compile(pattern)
+    paths = config.get('json_paths', {})
+    if not isinstance(paths, dict):
+        raise ValueError('json_paths must be an object')
+    for url, path in paths.items():
+        if url not in urls or url in patterns or not isinstance(path, list):
+            raise ValueError('JSON paths require a configured URL without a regex pattern')
+        if any(type(part) not in (str, int) or
+               (type(part) is int and part < 0) for part in path):
+            raise ValueError('JSON path segments must be strings or non-negative integers')
     return interval
 
 
@@ -93,7 +109,8 @@ def main():
         failed = False
         for url in config['urls']:
             try:
-                check(url, state, pattern=config.get('patterns', {}).get(url))
+                check(url, state, pattern=config.get('patterns', {}).get(url),
+                      json_path=config.get('json_paths', {}).get(url))
                 temp = path.with_name(path.name + '.tmp')
                 temp.write_text(json.dumps(state, indent=2))
                 temp.replace(path)
