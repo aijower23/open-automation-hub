@@ -3,10 +3,28 @@ import argparse
 import html
 import json
 import secrets
+import re
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 from monitor import validate_config
+
+
+def add_workflow(config, url, mode, expression):
+    if url in config.get('urls', []):
+        raise ValueError('URL already configured')
+    config.setdefault('urls', []).append(url)
+    if mode == 'regex':
+        config.setdefault('patterns', {})[url] = expression
+    elif mode == 'json':
+        config.setdefault('json_paths', {})[url] = json.loads(expression)
+    elif mode == 'feed':
+        config.setdefault('feeds', []).append(url)
+        config.setdefault('new_items', []).append(url)
+    elif mode != 'website':
+        raise ValueError('Unknown source type')
+    validate_config(config)
+    return config
 
 
 def render(config, token, message=''):
@@ -19,7 +37,15 @@ def render(config, token, message=''):
             '<input type="hidden" name="token" value="' + html.escape(token) + '">'
             '<label for="config">Workflow configuration (JSON)</label>'
             '<textarea id="config" name="config">' + html.escape(json.dumps(config, indent=2)) +
-            '</textarea><button>Validate and save</button></form></html>')
+            '</textarea><button>Validate and save</button></form>'
+            '<h2>Add a workflow</h2><p>Source → extraction → change detection → notification</p>'
+            '<form method="post"><input type="hidden" name="token" value="' + html.escape(token) + '">'
+            '<label>Source URL <input name="url" type="url" required></label> '
+            '<label>Source type <select name="mode"><option value="website">Website</option>'
+            '<option value="regex">Text pattern</option><option value="json">JSON API</option>'
+            '<option value="feed">RSS / Atom new entries</option></select></label>'
+            '<p><label>Regex or JSON path (e.g. ["status"]) <input name="expression"></label></p>'
+            '<button>Add workflow</button></form></html>')
 
 
 def handler_for(path, token, host):
@@ -48,16 +74,21 @@ def handler_for(path, token, host):
                 length = int(self.headers.get('Content-Length', '0'))
                 if not 0 < length <= 1000000:
                     raise ValueError()
-                form = parse_qs(self.rfile.read(length).decode(), max_num_fields=2)
+                form = parse_qs(self.rfile.read(length).decode(), max_num_fields=5)
                 if not secrets.compare_digest(form.get('token', [''])[0], token):
                     self.send_error(403)
                     return
-                config = json.loads(form['config'][0])
+                if 'config' in form:
+                    config = json.loads(form['config'][0])
+                else:
+                    config = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {'urls': []}
+                    config = add_workflow(config, form['url'][0], form['mode'][0],
+                                          form.get('expression', [''])[0])
                 validate_config(config)
                 temp = path.with_name(path.name + '.tmp')
                 temp.write_text(json.dumps(config, indent=2), encoding='utf-8')
                 temp.replace(path)
-            except (ValueError, KeyError, TypeError, OverflowError):
+            except (ValueError, KeyError, TypeError, OverflowError, re.error):
                 self.respond(400, 'Invalid configuration. Nothing saved.')
                 return
             self.respond(200, 'Configuration saved. Restart the monitor to apply it.')
