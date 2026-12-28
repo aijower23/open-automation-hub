@@ -73,3 +73,17 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(validate_config({'urls': [url], 'json_paths': {url: ['items', 0]}}), 300)
         with self.assertRaises(ValueError):
             validate_config({'urls': [url], 'json_paths': {url: [-1]}})
+
+    def test_new_entries(self):
+        state, messages = {}, []
+        for body in (b'["a","b"]', b'["b","a"]', b'["b"]', b'["b","c"]'):
+            check('url', state, lambda _: body, messages.append,
+                  json_path=[], new_items=True)
+        self.assertEqual(messages, ['New entries (1): url'])
+
+    def test_new_entries_empty_baseline(self):
+        state, messages = {}, []
+        for body in (b'[]', b'["first"]'):
+            check('url', state, lambda _: body, messages.append,
+                  json_path=[], new_items=True)
+        self.assertEqual(len(messages), 1)
