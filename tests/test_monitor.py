@@ -53,3 +53,23 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check('url', state, lambda _: b'no match', pattern='price')
         self.assertEqual(state, {})
+
+    def test_json_monitoring(self):
+        state, messages = {}, []
+        for body in (b'{"value":{"a":1,"b":2},"noise":0}',
+                     b'{"value":{"b":2,"a":1},"noise":1}',
+                     b'{"value":{"a":3,"b":2}}'):
+            check('url', state, lambda _: body, messages.append, json_path=['value'])
+        self.assertEqual(len(messages), 1)
+
+    def test_missing_json_path_preserves_state(self):
+        state = {}
+        with self.assertRaises(KeyError):
+            check('url', state, lambda _: b'{}', json_path=['missing'])
+        self.assertEqual(state, {})
+
+    def test_json_config(self):
+        url = 'https://example.com'
+        self.assertEqual(validate_config({'urls': [url], 'json_paths': {url: ['items', 0]}}), 300)
+        with self.assertRaises(ValueError):
+            validate_config({'urls': [url], 'json_paths': {url: [-1]}})
