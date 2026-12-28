@@ -102,3 +102,25 @@ class MonitorTests(unittest.TestCase):
         url = 'https://example.com'
         with self.assertRaises(ValueError):
             validate_config({'urls': [url], 'item_filters': {url: 'wanted'}})
+
+    def test_rss_new_entries(self):
+        state, messages = {}, []
+        for body in (b'<rss><channel/></rss>', b'<rss><channel><item><title>News</title></item></channel></rss>'):
+            check('url', state, lambda _: body, messages.append, feed=True, new_items=True)
+        self.assertEqual(len(messages), 1)
+
+    def test_atom(self):
+        from monitor import feed_entries
+        self.assertEqual(feed_entries(b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>1</id></entry></feed>'), [{'id': '1'}])
+
+    def test_reject_xml_entities(self):
+        from monitor import feed_entries
+        with self.assertRaises(ValueError):
+            feed_entries(b'<!DOCTYPE rss><rss/>')
+
+    def test_numeric_filter(self):
+        state, messages = {}, []
+        for body in (b'[]', b'[{"price":120}]', b'[{"price":80}]'):
+            check('url', state, lambda _: body, messages.append, json_path=[],
+                  new_items=True, numeric_filter={'path':['price'], 'op':'lt', 'value':100})
+        self.assertEqual(len(messages), 1)
