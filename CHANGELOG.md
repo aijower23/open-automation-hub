@@ -4,6 +4,10 @@
 
 - Exclude local configuration and state from version control.
 - Add contribution and security guidance.
+- Add selective regex, JSON, RSS/Atom and numeric filtering.
+- Add new-entry detection, optional details, scheduled execution and notification channels.
+- Add non-root Docker image and local workflow editor.
+- Add automated unit, HTTP integration, Docker and browser checks.
 
 ## 0.1.0 (prototype)
 
