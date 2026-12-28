@@ -111,4 +111,8 @@ Use string keys for objects and non-negative integer indices for arrays. An empt
 
 ## New-entry detection
 
-Add `"new_items": ["https://example.com/api/status"]` to the JSON example above when the selected value is an array. This mode also supports regex matches. It compares unique complete entries against the previous successful snapshot and notifies only when entries appear. Reordering and removal alone do not notify. An entry that disappears and later returns counts as new. The initial snapshot does not notify. Empty extraction results are accepted in this mode; a broken regex may therefore resemble an empty list. Notifications currently contain the count and source URL, not individual entry details.
+Add `"new_items": ["https://example.com/api/status"]` to the JSON example above when the selected value is an array. This mode also supports regex matches. It compares unique complete entries against the previous successful snapshot and notifies only when entries appear. Reordering and removal alone do not notify. An entry that disappears and later returns counts as new. The initial snapshot does not notify. Empty extraction results are accepted in this mode; a broken regex may therefore resemble an empty list. Notifications contain the count and source URL by default.
+
+### Filtering and notification details
+
+For URLs in `new_items`, optionally configure `"item_filters": {"https://example.com/api/status": "(?i)available"}` to include only entries whose JSON representation matches the expression. Set `"include_details": true` to include previews of up to ten new entries in each notification. Keep this disabled for sensitive data. Filters use trusted Python regular expressions, not numeric comparisons.
