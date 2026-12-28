@@ -16,6 +16,9 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlencode, urlsplit
 
 
+VERSION = '0.2.0rc1'
+
+
 def fingerprint(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -23,7 +26,7 @@ def fingerprint(data):
 def fetch(url):
     if urlsplit(url).scheme not in ('http', 'https'):
         raise ValueError('Only HTTP and HTTPS URLs are supported')
-    with urlopen(Request(url, headers={'User-Agent': 'OpenAutomationHub/0.1'}), timeout=20) as response:
+    with urlopen(Request(url, headers={'User-Agent': f'OpenAutomationHub/{VERSION}'}), timeout=20) as response:
         return response.read(5_000_001)
 
 
@@ -186,6 +189,8 @@ def validate_config(config):
             raise ValueError('Each URL must be an absolute HTTP or HTTPS URL')
         if parts.username is not None or parts.password is not None:
             raise ValueError('Credentials in URLs are not supported')
+    if len(set(urls)) != len(urls):
+        raise ValueError('Duplicate URLs are not supported')
     patterns = config.get('patterns', {})
     if not isinstance(patterns, dict):
         raise ValueError('Patterns must be an object mapping URLs to regex strings')
@@ -237,15 +242,33 @@ def validate_config(config):
 
 def main():
     parser = argparse.ArgumentParser(description='Monitor HTTP resources for changes')
+    parser.add_argument('--version', action='version', version=f'Open Automation Hub {VERSION}')
+    parser.add_argument('--check-config', action='store_true', help='Validate configuration without contacting any URL')
     parser.add_argument('--once', action='store_true', help='Run one polling cycle and exit')
     parser.add_argument('--config', type=Path, default=Path('config.json'))
     parser.add_argument('--state', type=Path, default=Path('state.json'))
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
-    config = json.loads(args.config.read_text(encoding='utf-8'))
-    interval = validate_config(config)
+    try:
+        config = json.loads(args.config.read_text(encoding='utf-8'))
+        interval = validate_config(config)
+    except (OSError, ValueError, TypeError, OverflowError, re.error) as exc:
+        logging.error('Invalid or unreadable configuration (%s)', type(exc).__name__)
+        return 2
+    if args.check_config:
+        print('Configuration valid.')
+        return 0
     path = args.state
-    state = json.loads(path.read_text()) if path.exists() else {}
+    try:
+        state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+        if not isinstance(state, dict) or any(
+            not isinstance(v, str) and not (isinstance(v, list) and all(isinstance(i, str) for i in v))
+            for v in state.values()
+        ):
+            raise ValueError('Invalid state structure')
+    except (OSError, ValueError) as exc:
+        logging.error('Invalid or unreadable state (%s); back it up before recovery', type(exc).__name__)
+        return 2
     while True:
         failed = False
         for url in config['urls']:
@@ -258,7 +281,7 @@ def main():
                       feed=url in config.get('feeds', []),
                       numeric_filter=config.get('numeric_filters', {}).get(url))
                 temp = path.with_name(path.name + '.tmp')
-                temp.write_text(json.dumps(state, indent=2))
+                temp.write_text(json.dumps(state, indent=2), encoding='utf-8')
                 temp.replace(path)
                 logging.info('Check completed')
             except Exception as exc:
