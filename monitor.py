@@ -34,7 +34,7 @@ def notify(message):
             raise RuntimeError('Telegram rejected notification')
 
 
-def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None, new_items=False):
+def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None, new_items=False, item_filter=None, include_details=False):
     data = fetcher(url)
     if len(data) > 5_000_000:
         raise ValueError('Response exceeds 5 MB')
@@ -63,11 +63,17 @@ def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=No
             raise ValueError('New-item monitoring requires structured extraction')
         encoded = {json.dumps(item, sort_keys=True, ensure_ascii=False,
                               allow_nan=False) for item in items}
-        key = json.dumps([key, 'new_items'])
+        if item_filter is not None:
+            encoded = {item for item in encoded if re.search(item_filter, item)}
+        key = json.dumps([key, 'new_items']) if item_filter is None else json.dumps([key, 'new_items', item_filter])
         if key in state:
             added = sorted(encoded - set(state[key]))
             if added:
-                notifier(f'New entries ({len(added)}): {url}')
+                message = f'New entries ({len(added)}): {url}'
+                if include_details:
+                    details = '\n'.join('- ' + item[:300] for item in added[:10])
+                    message = (message + '\n' + details)[:3500]
+                notifier(message)
         state[key] = sorted(encoded)
         return
     digest = fingerprint(data)
@@ -114,6 +120,15 @@ def validate_config(config):
             not isinstance(url, str) or (url not in patterns and url not in paths)
             for url in item_urls):
         raise ValueError('new_items must list URLs with regex or JSON extraction')
+    filters = config.get('item_filters', {})
+    if not isinstance(filters, dict):
+        raise ValueError('item_filters must be an object')
+    for url, pattern in filters.items():
+        if url not in item_urls or not isinstance(pattern, str) or not pattern:
+            raise ValueError('Item filters require new-item monitoring and a regex')
+        re.compile(pattern)
+    if type(config.get('include_details', False)) is not bool:
+        raise ValueError('include_details must be a boolean')
     return interval
 
 
@@ -134,7 +149,9 @@ def main():
             try:
                 check(url, state, pattern=config.get('patterns', {}).get(url),
                       json_path=config.get('json_paths', {}).get(url),
-                      new_items=url in config.get('new_items', []))
+                      new_items=url in config.get('new_items', []),
+                      item_filter=config.get('item_filters', {}).get(url),
+                      include_details=config.get('include_details', False))
                 temp = path.with_name(path.name + '.tmp')
                 temp.write_text(json.dumps(state, indent=2))
                 temp.replace(path)
