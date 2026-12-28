@@ -42,12 +42,30 @@ def check(url, state, fetcher=fetch, notifier=notify):
     state[url] = digest
 
 
+def validate_config(config):
+    if not isinstance(config, dict):
+        raise ValueError('Configuration must be a JSON object')
+    interval = config.get('interval_seconds', 300)
+    if type(interval) is not int or interval < 30:
+        raise ValueError('Interval must be an integer of at least 30 seconds')
+    urls = config.get('urls')
+    if not isinstance(urls, list) or not urls:
+        raise ValueError('Provide a non-empty list of URLs')
+    for url in urls:
+        if not isinstance(url, str):
+            raise ValueError('Each URL must be a string')
+        parts = urlsplit(url)
+        if parts.scheme not in ('http', 'https') or not parts.hostname:
+            raise ValueError('Each URL must be an absolute HTTP or HTTPS URL')
+        if parts.username is not None or parts.password is not None:
+            raise ValueError('Credentials in URLs are not supported')
+    return interval
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     config = json.loads(Path('config.json').read_text())
-    interval = int(config.get('interval_seconds', 300))
-    if interval < 30:
-        raise ValueError('Minimum interval is 30 seconds')
+    interval = validate_config(config)
     path = Path('state.json')
     state = json.loads(path.read_text()) if path.exists() else {}
     while True:
