@@ -124,3 +124,30 @@ class MonitorTests(unittest.TestCase):
             check('url', state, lambda _: body, messages.append, json_path=[],
                   new_items=True, numeric_filter={'path':['price'], 'op':'lt', 'value':100})
         self.assertEqual(len(messages), 1)
+
+    def test_discord_notification(self):
+        from unittest.mock import patch
+        from monitor import notify
+        with patch.dict('os.environ', {'OAH_NOTIFICATION_CHANNEL':'discord', 'DISCORD_WEBHOOK_URL':'https://example.com/hook'}), patch('monitor.post_json') as post:
+            notify('hello')
+            post.assert_called_once_with('https://example.com/hook', {'content':'hello', 'allowed_mentions':{'parse':[]}})
+
+    def test_webhook_notification(self):
+        from unittest.mock import patch
+        from monitor import notify
+        with patch.dict('os.environ', {'OAH_NOTIFICATION_CHANNEL':'webhook', 'OAH_WEBHOOK_URL':'https://example.com/hook'}), patch('monitor.post_json') as post:
+            notify('hello')
+            post.assert_called_once_with('https://example.com/hook', {'message':'hello'})
+
+    def test_email_notification(self):
+        from unittest.mock import patch
+        from monitor import notify
+        env = {'OAH_NOTIFICATION_CHANNEL':'email', 'SMTP_HOST':'example.com', 'SMTP_FROM':'a@example.com', 'SMTP_TO':'b@example.com'}
+        with patch.dict('os.environ', env, clear=True), patch('monitor.smtplib.SMTP_SSL') as smtp:
+            notify('hello')
+            smtp.return_value.__enter__.return_value.send_message.assert_called_once()
+
+    def test_insecure_webhook_rejected(self):
+        from monitor import post_json
+        with self.assertRaises(ValueError):
+            post_json('http://example.com', {})
