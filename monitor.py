@@ -3,6 +3,7 @@ import json
 import os
 import time
 import logging
+import re
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode, urlsplit
@@ -32,14 +33,21 @@ def notify(message):
             raise RuntimeError('Telegram rejected notification')
 
 
-def check(url, state, fetcher=fetch, notifier=notify):
+def check(url, state, fetcher=fetch, notifier=notify, pattern=None):
     data = fetcher(url)
     if len(data) > 5_000_000:
         raise ValueError('Response exceeds 5 MB')
+    key = url
+    if pattern is not None:
+        matches = [match.group(0) for match in re.finditer(pattern, data.decode('utf-8'))]
+        if not matches:
+            raise ValueError('Monitoring pattern matched no content')
+        data = json.dumps(matches, ensure_ascii=False).encode('utf-8')
+        key = json.dumps([url, pattern])
     digest = fingerprint(data)
-    if url in state and state[url] != digest:
+    if key in state and state[key] != digest:
         notifier(f'Website changed: {url}')
-    state[url] = digest
+    state[key] = digest
 
 
 def validate_config(config):
@@ -59,6 +67,13 @@ def validate_config(config):
             raise ValueError('Each URL must be an absolute HTTP or HTTPS URL')
         if parts.username is not None or parts.password is not None:
             raise ValueError('Credentials in URLs are not supported')
+    patterns = config.get('patterns', {})
+    if not isinstance(patterns, dict):
+        raise ValueError('Patterns must be an object mapping URLs to regex strings')
+    for url, pattern in patterns.items():
+        if url not in urls or not isinstance(pattern, str) or not pattern:
+            raise ValueError('Each pattern must belong to a configured URL')
+        re.compile(pattern)
     return interval
 
 
@@ -71,7 +86,7 @@ def main():
     while True:
         for url in config['urls']:
             try:
-                check(url, state)
+                check(url, state, pattern=config.get('patterns', {}).get(url))
                 temp = path.with_suffix('.tmp')
                 temp.write_text(json.dumps(state, indent=2))
                 temp.replace(path)
