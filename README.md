@@ -95,3 +95,16 @@ Issues and pull requests are welcome. Please describe proposed changes and inclu
 ## License
 
 MIT. See LICENSE.
+
+## JSON API monitoring
+
+For a JSON endpoint, add a configuration entry such as:
+
+```json
+{
+  "urls": ["https://example.com/api/status"],
+  "json_paths": {"https://example.com/api/status": ["service", "status"]}
+}
+```
+
+Use string keys for objects and non-negative integer indices for arrays. An empty path monitors the entire JSON document. Object key order and whitespace do not trigger notifications. Missing paths fail the check without replacing the baseline. Do not combine a regex pattern and a JSON path for the same URL. The example endpoint is illustrative.
