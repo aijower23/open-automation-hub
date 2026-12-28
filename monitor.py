@@ -5,6 +5,9 @@ import time
 import logging
 import re
 import argparse
+import xml.etree.ElementTree as ET
+import operator
+import math
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode, urlsplit
@@ -34,7 +37,38 @@ def notify(message):
             raise RuntimeError('Telegram rejected notification')
 
 
-def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None, new_items=False, item_filter=None, include_details=False):
+def feed_entries(data):
+    if re.search(br'<!\s*(DOCTYPE|ENTITY)', data, re.I) or b'\x00' in data:
+        raise ValueError('Unsupported XML declaration or encoding')
+    root = ET.fromstring(data)
+    if root.tag == 'rss':
+        nodes = root.findall('./channel/item')
+    elif root.tag == '{http://www.w3.org/2005/Atom}feed':
+        nodes = root.findall('{http://www.w3.org/2005/Atom}entry')
+    else:
+        raise ValueError('Expected RSS 2.0 or Atom feed')
+    entries = []
+    for node in nodes:
+        fields = {child.tag.rsplit('}', 1)[-1]: child.text or child.get('href', '')
+                  for child in node}
+        entries.append({k: fields[k] for k in ('id', 'guid', 'title', 'link') if k in fields})
+    return entries
+
+
+OPS = {'lt': operator.lt, 'le': operator.le, 'eq': operator.eq,
+       'ge': operator.ge, 'gt': operator.gt}
+
+
+def numeric_match(item, rule):
+    try:
+        for part in rule['path']:
+            item = item[part]
+    except (KeyError, IndexError, TypeError):
+        return False
+    return type(item) in (int, float) and OPS[rule['op']](item, rule['value'])
+
+
+def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None, new_items=False, item_filter=None, include_details=False, feed=False, numeric_filter=None):
     data = fetcher(url)
     if len(data) > 5_000_000:
         raise ValueError('Response exceeds 5 MB')
@@ -52,8 +86,14 @@ def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=No
         data = json.dumps(value, sort_keys=True, ensure_ascii=False,
                           separators=(',', ':'), allow_nan=False).encode('utf-8')
         key = json.dumps([url, 'json', json_path])
+    if feed:
+        items = feed_entries(data)
+        data = json.dumps(items, sort_keys=True).encode()
+        key = json.dumps([url, 'feed'])
     if new_items:
-        if json_path is not None:
+        if feed:
+            pass
+        elif json_path is not None:
             items = json.loads(data)
             if not isinstance(items, list):
                 raise ValueError('New-item monitoring requires a JSON array')
@@ -61,6 +101,9 @@ def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=No
             items = matches
         else:
             raise ValueError('New-item monitoring requires structured extraction')
+        if numeric_filter is not None:
+            items = [item for item in items if numeric_match(item, numeric_filter)]
+            key = json.dumps([key, numeric_filter], sort_keys=True)
         encoded = {json.dumps(item, sort_keys=True, ensure_ascii=False,
                               allow_nan=False) for item in items}
         if item_filter is not None:
@@ -115,9 +158,14 @@ def validate_config(config):
         if any(type(part) not in (str, int) or
                (type(part) is int and part < 0) for part in path):
             raise ValueError('JSON path segments must be strings or non-negative integers')
+    feeds = config.get('feeds', [])
+    if not isinstance(feeds, list) or any(
+            not isinstance(url, str) or url not in urls or url in patterns or url in paths
+            for url in feeds):
+        raise ValueError('feeds must list configured URLs without other extraction')
     item_urls = config.get('new_items', [])
     if not isinstance(item_urls, list) or any(
-            not isinstance(url, str) or (url not in patterns and url not in paths)
+            not isinstance(url, str) or (url not in patterns and url not in paths and url not in feeds)
             for url in item_urls):
         raise ValueError('new_items must list URLs with regex or JSON extraction')
     filters = config.get('item_filters', {})
@@ -129,6 +177,17 @@ def validate_config(config):
         re.compile(pattern)
     if type(config.get('include_details', False)) is not bool:
         raise ValueError('include_details must be a boolean')
+    rules = config.get('numeric_filters', {})
+    if not isinstance(rules, dict):
+        raise ValueError('numeric_filters must be an object')
+    for url, rule in rules.items():
+        if (url not in item_urls or url not in paths or not isinstance(rule, dict)
+                or not isinstance(rule.get('path'), list)
+                or any(type(p) not in (str, int) or (type(p) is int and p < 0) for p in rule['path'])
+                or not isinstance(rule.get('op'), str) or rule['op'] not in OPS
+                or type(rule.get('value')) not in (int, float)
+                or not math.isfinite(rule['value'])):
+            raise ValueError('Invalid numeric filter')
     return interval
 
 
@@ -151,7 +210,9 @@ def main():
                       json_path=config.get('json_paths', {}).get(url),
                       new_items=url in config.get('new_items', []),
                       item_filter=config.get('item_filters', {}).get(url),
-                      include_details=config.get('include_details', False))
+                      include_details=config.get('include_details', False),
+                      feed=url in config.get('feeds', []),
+                      numeric_filter=config.get('numeric_filters', {}).get(url))
                 temp = path.with_name(path.name + '.tmp')
                 temp.write_text(json.dumps(state, indent=2))
                 temp.replace(path)
