@@ -30,6 +30,20 @@ python3 monitor.py
 
 Edit `config.json` to choose URLs and the polling interval (minimum 30 seconds). The first successful check establishes a baseline. Stop the monitor with Ctrl+C.
 
+## Selective monitoring
+
+Optionally add a `patterns` object to your configuration to monitor only matching parts of UTF-8 response bodies:
+
+```json
+{
+  "interval_seconds": 300,
+  "urls": ["https://example.com/"],
+  "patterns": {"https://example.com/": "<price>[0-9]+</price>"}
+}
+```
+
+Patterns use Python regular expressions and compare all full matches in document order. No matches are treated as a failed check, preserving the previous baseline. Use only trusted patterns; complex expressions may be slow. The example is illustrative, not a live product feed.
+
 ## Optional Telegram notifications
 
 Create a bot using BotFather and obtain your chat ID. Set the environment variables in your terminal before starting the monitor:
@@ -50,7 +64,7 @@ python -m unittest discover -s tests -v
 
 ## Limitations
 
-This prototype compares entire response bodies, so dynamic content can trigger false positives. It does not render JavaScript, extract individual products, or provide a graphical interface. It is intended for local, single-process use. Monitor only permitted URLs and respect site terms and rate limits.
+By default the prototype compares entire response bodies, so dynamic content can trigger false positives. Optional regex patterns can reduce this noise. It does not render JavaScript, extract individual products, or provide a graphical interface. It is intended for local, single-process use. Monitor only permitted URLs and respect site terms and rate limits.
 
 ## Roadmap
 
@@ -66,4 +80,4 @@ Issues and pull requests are welcome. Please describe proposed changes and inclu
 
 ## License
 
-MIT (select the MIT license when creating the GitHub repository).
+MIT. See LICENSE.
