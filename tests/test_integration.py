@@ -71,6 +71,33 @@ class IntegrationTests(unittest.TestCase):
         self.assertNotEqual(initial, self.state.read_bytes())
         self.assertEqual(poll().stdout, '')
 
+    def test_cli_preflight_and_version(self):
+        command = [sys.executable, str(ROOT / 'monitor.py')]
+        version = subprocess.run(command + ['--version'], capture_output=True, text=True, timeout=10)
+        self.assertEqual(version.returncode, 0)
+        self.assertIn('0.2.0rc1', version.stdout)
+        self.config.write_text(json.dumps({'urls': ['https://example.invalid']}))
+        args = command + ['--config', str(self.config), '--state', str(self.state)]
+        checked = subprocess.run(args + ['--check-config'], capture_output=True, text=True, timeout=10)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertIn('Configuration valid.', checked.stdout)
+        self.assertFalse(self.state.exists())
+        self.config.write_text(json.dumps({'urls': ['https://example.invalid'] * 2}))
+        invalid = subprocess.run(args + ['--check-config'], capture_output=True, text=True, timeout=10)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertFalse(self.state.exists())
+
+    def test_invalid_state_is_not_overwritten(self):
+        self.config.write_text(json.dumps({'urls': ['https://example.invalid']}))
+        for raw in ('invalid JSON', '[]', '{"url": 3}'):
+            with self.subTest(raw=raw):
+                self.state.write_text(raw)
+                result = subprocess.run([sys.executable, str(ROOT / 'monitor.py'),
+                    '--once', '--config', str(self.config), '--state', str(self.state)],
+                    capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(self.state.read_text(), raw)
+
     def test_editor_http_create_update_delete_and_reject(self):
         server = HTTPServer(('127.0.0.1', 0), BaseHTTPRequestHandler)
         host = f'127.0.0.1:{server.server_port}'
