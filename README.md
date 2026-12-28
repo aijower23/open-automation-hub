@@ -39,6 +39,10 @@ python3 monitor.py
 
 Edit `config.json` to choose URLs and the polling interval (minimum 30 seconds). The first successful check establishes a baseline. Stop the monitor with Ctrl+C.
 
+## Scheduled execution
+
+Run `python monitor.py --once` for a single polling cycle, suitable for cron or Task Scheduler. Use `--config PATH` and `--state PATH` to isolate separate workflows. Keep custom local configuration and state files outside the repository. A failed check returns exit code 1 in one-shot mode.
+
 ## Selective monitoring
 
 Optionally add a `patterns` object to your configuration to monitor only matching parts of UTF-8 response bodies:
@@ -79,7 +83,6 @@ By default the prototype compares entire response bodies, so dynamic content can
 
 - Structured HTML and JSON extraction
 - New-item detection and configurable filters
-- One-shot execution for external schedulers
 - Structured API data processing
 - Additional notification providers
 - Configurable automation workflows
