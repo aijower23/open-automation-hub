@@ -226,3 +226,4 @@ __marimo__/
 /config.json
 /state.json
 /state.tmp
+/state.json.tmp
