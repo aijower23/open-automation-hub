@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add dependency-free HTML text selectors and experimental optional Chromium rendering.
+- Add HTML modes to the local editor and integration/browser coverage.
+
 ## 0.2.0-rc.1 (2026-12-28)
 
 - Exclude local configuration and state from version control.

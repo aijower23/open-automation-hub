@@ -11,7 +11,7 @@ An early-stage, self-hosted Python toolkit for monitoring websites and automatin
 
 The project is site-independent. Its long-term goal is a modular, self-hosted automation toolkit with configurable triggers, filters and actions. These use cases are examples, not guaranteed compatibility with every website.
 
-## Current features (v0.2.0 release candidate 1)
+## Current features (development)
 
 - Monitor multiple HTTP/HTTPS URLs at configurable intervals.
 - Detect response-body changes using SHA-256 fingerprints.
@@ -20,7 +20,7 @@ The project is site-independent. Its long-term goal is a modular, self-hosted au
 - Selective text, JSON API and RSS/Atom monitoring with new-entry detection.
 - Text and numeric entry filters, optional previews and multiple notification providers.
 - Local four-step workflow editor and Docker image.
-- No third-party runtime Python dependencies.
+- No third-party runtime Python dependencies for ordinary HTTP monitoring. Optional rendered HTML uses Playwright and Chromium.
 
 ## Quick start
 
@@ -80,7 +80,7 @@ python -m unittest discover -s tests -v
 
 ## Limitations
 
-By default the prototype compares entire response bodies, so dynamic content can trigger false positives. Optional regex patterns can reduce this noise. It does not render JavaScript or automatically infer product data; users configure extraction rules. It is intended for local, single-process use. Monitor only permitted URLs and respect site terms and rate limits.
+By default the prototype compares entire response bodies, so dynamic content can trigger false positives. Optional regex patterns can reduce this noise. Ordinary HTTP monitoring does not render JavaScript; optional Chromium mode is available. The monitor does not automatically infer product data; users configure extraction rules. It is intended for local, single-process use. Monitor only permitted URLs and respect site terms and rate limits.
 
 ## Roadmap
 
@@ -160,7 +160,7 @@ Omit --once for continuous polling. Supply notification credentials using a priv
 
 ## Local browser editor
 
-Run `python editor.py` and open http://127.0.0.1:8765. Create and edit website, regex, JSON API or RSS/Atom workflows using four connected form sections: source, extraction, trigger/filter and notification. Set text or numeric conditions for new entries, and adjust the polling interval or preview settings. Expand saved workflows to edit or remove them (at least one valid URL must remain). Advanced JSON remains available. Notifications use the channel configured in the monitor process environment. Restart the monitor after saving. This is a single-user linear workflow editor, not a hosted service or arbitrary drag-and-drop graph builder. Do not expose it through a proxy or public port.
+Run `python editor.py` and open http://127.0.0.1:8765. Create and edit website, regex, HTML, rendered HTML, JSON API or RSS/Atom workflows using four connected form sections: source, extraction, trigger/filter and notification. Set text or numeric conditions for new entries, and adjust the polling interval or preview settings. Expand saved workflows to edit or remove them (at least one valid URL must remain). Advanced JSON remains available. Notifications use the channel configured in the monitor process environment. Restart the monitor after saving. This is a single-user linear workflow editor, not a hosted service or arbitrary drag-and-drop graph builder. Do not expose it through a proxy or public port.
 
 ### Integration tests
 
@@ -174,4 +174,28 @@ The test suite includes real local HTTP requests, CLI runs and configuration for
 4. Start the monitor with the existing state. Unchanged whole-page workflows keep their baseline; new extraction rules establish a fresh baseline on their first successful check.
 5. If notification credentials are configured, verify delivery in a test workflow before relying on it.
 
-This release candidate is intended for evaluation. Third-party notification delivery requires a live account test; browser-rendered websites and arbitrary multi-step automations are not supported yet.
+This release candidate is intended for evaluation. Third-party notification delivery requires a live account test; Optional browser-rendered websites are experimental; arbitrary multi-step automations are not supported yet.
+
+## HTML element monitoring (development)
+
+In the local editor select **HTML elements (CSS)** and enter e.g. `.product-title` or `#catalog > .price`. Or configure:
+
+```json
+{
+  "urls": ["https://example.com/catalog"],
+  "html_selectors": {"https://example.com/catalog": ".product-title"}
+}
+```
+
+The lightweight parser supports tags, IDs, classes, combinations, descendant spaces and direct-child `>` relationships. It compares normalized UTF-8 text in matching elements; attributes, pseudo-classes, selector lists, hidden-by-CSS detection, and full HTML5 repair are not supported. Script/style/template content is ignored. A selector matching no elements is treated as an error and preserves the previous baseline. New entries and text filters are optional; numeric conditions remain JSON-only.
+
+### Optional JavaScript rendering
+
+Install Playwright into your Python environment and download Chromium:
+
+```sh
+python -m pip install playwright==1.58.0
+python -m playwright install chromium
+```
+
+On supported Linux systems, install browser dependencies with `python -m playwright install --with-deps chromium`. Choose **Dynamic HTML (Chromium)** or add the same URL to `render_js`. The monitor uses a fresh sandboxed browser, waits up to 15 seconds for the first selector match after navigation, and extracts the rendered HTML. It does not handle logins, CAPTCHAs or continuously changing content. Use only trusted, permitted pages. Browser permissions and sandbox support depend on the OS; do not disable the sandbox to run untrusted pages. The standard Docker image does not include Chromium; use a local Python installation for rendered workflows.

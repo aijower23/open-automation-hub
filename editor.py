@@ -12,10 +12,11 @@ from urllib.parse import parse_qs
 from monitor import validate_config
 
 MODES = {'website': 'Whole website', 'regex': 'Text pattern',
-         'json': 'JSON API', 'feed': 'RSS / Atom'}
+         'json': 'JSON API', 'feed': 'RSS / Atom',
+         'html': 'HTML elements (CSS)', 'rendered': 'Dynamic HTML (Chromium)'}
 OPERATORS = {'lt': '<', 'le': '≤', 'eq': '=', 'ge': '≥', 'gt': '>'}
-MAPS = ('patterns', 'json_paths', 'item_filters', 'numeric_filters')
-LISTS = ('feeds', 'new_items')
+MAPS = ('patterns', 'json_paths', 'item_filters', 'numeric_filters', 'html_selectors')
+LISTS = ('feeds', 'new_items', 'render_js')
 
 
 def esc(value):
@@ -54,6 +55,10 @@ def add_workflow(config, url, mode, expression, *, new_items=None,
         result.setdefault('patterns', {})[url] = expression
     elif mode == 'json':
         result.setdefault('json_paths', {})[url] = json.loads(expression or '[]')
+    elif mode in ('html', 'rendered'):
+        result.setdefault('html_selectors', {})[url] = expression
+        if mode == 'rendered':
+            result.setdefault('render_js', []).append(url)
     elif mode == 'feed':
         result.setdefault('feeds', []).append(url)
     elif mode != 'website':
@@ -85,6 +90,9 @@ def workflow_form(config, token, url=None):
         mode, expression = 'regex', config['patterns'][url]
     elif url in config.get('json_paths', {}):
         mode, expression = 'json', json.dumps(config['json_paths'][url])
+    elif url in config.get('html_selectors', {}):
+        mode = 'rendered' if url in config.get('render_js', []) else 'html'
+        expression = config['html_selectors'][url]
     elif url in config.get('feeds', []):
         mode = 'feed'
     new = url in config.get('new_items', [])
@@ -98,8 +106,8 @@ def workflow_form(config, token, url=None):
       <div class="flow">
         <section><h3>1 · Source</h3><label>URL<input name="url" type="url" required value="{esc(url)}" placeholder="https://example.com"></label>
           <label>Source type<select name="mode">{options(MODES, mode)}</select></label></section>
-        <section><h3>2 · Extract</h3><label>Regex or JSON path<input name="expression" value="{esc(expression)}" placeholder='["items"]'></label>
-          <small>Leave blank for whole pages and feeds.</small></section>
+        <section><h3>2 · Extract</h3><label>CSS selector, regex or JSON path<input name="expression" value="{esc(expression)}" placeholder='["items"]'></label>
+          <small>Example CSS: .product-title. Leave blank for whole pages and feeds.</small></section>
         <section><h3>3 · Detect &amp; filter</h3><label>Trigger<select name="trigger">{options({'change': 'Any change', 'new': 'New entries only'}, 'new' if new else 'change')}</select></label>
           <label>Text filter (optional regex)<input name="item_filter" value="{esc(text_filter)}"></label>
           <details {'open' if rule else ''}><summary>Numeric condition (JSON entries)</summary>
