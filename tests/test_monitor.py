@@ -151,3 +151,42 @@ class MonitorTests(unittest.TestCase):
         from monitor import post_json
         with self.assertRaises(ValueError):
             post_json('http://example.com', {})
+
+    def test_ordered_actions_and_partial_failure(self):
+        from monitor import ActionDeliveryError
+        url = 'https://example.com'
+        state, calls = {}, []
+        channels = ['console', 'email', 'webhook']
+        def deliver(message, channel):
+            calls.append(channel)
+            if channel == 'email':
+                raise RuntimeError('offline')
+        check(url, state, lambda _: b'old', actions=channels, action_notifier=deliver)
+        self.assertEqual(calls, [])
+        with self.assertRaises(ActionDeliveryError):
+            check(url, state, lambda _: b'new', actions=channels, action_notifier=deliver)
+        self.assertEqual(calls, channels)
+        calls.clear()
+        check(url, state, lambda _: b'new', actions=channels,
+              action_notifier=lambda message, channel: calls.append(channel))
+        self.assertEqual(calls, ['email'])
+        check(url, state, lambda _: b'new', actions=channels, action_notifier=deliver)
+        self.assertEqual(calls, ['email'])
+
+    def test_action_new_entries_and_old_config_migration(self):
+        state, calls = {}, []
+        url = 'https://example.com'
+        check(url, state, lambda _: b'["a"]', json_path=[], new_items=True)
+        check(url, state, lambda _: b'["a","b"]', json_path=[], new_items=True,
+              actions=['console', 'email'], include_details=True,
+              action_notifier=lambda message, channel: calls.append((channel, message)))
+        self.assertEqual([c for c, _ in calls], ['console', 'email'])
+        self.assertTrue(all('New entries (1)' in m and '"b"' in m for _, m in calls))
+
+    def test_action_config_validation(self):
+        url = 'https://example.com'
+        self.assertEqual(validate_config({'urls': [url], 'actions': {url: ['console','email']}}), 300)
+        for actions in ([], {url: []}, {url: 'email'}, {url: ['email','email']},
+                        {url: ['unknown']}, {url: [{}]}, {'https://other.com': ['console']}):
+            with self.subTest(actions=actions), self.assertRaises(ValueError):
+                validate_config({'urls': [url], 'actions': actions})

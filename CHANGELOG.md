@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add ordered notification actions per workflow with drag-and-drop and keyboard controls.
+- Preserve independent delivery baselines across partial failures and restarts.
+
 - Add dependency-free HTML text selectors and experimental optional Chromium rendering.
 - Add HTML modes to the local editor and integration/browser coverage.
 - Add five editable site-independent workflow templates.
