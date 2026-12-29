@@ -52,6 +52,15 @@ def main():
                 page.locator('[name=interval]').fill('600')
                 page.get_by_role('button', name='Save settings').click()
                 assert json.loads(config.read_text())['interval_seconds'] == 600
+                create = page.locator('#create')
+                create.locator('[name=url]').fill('https://example.org/catalog')
+                create.locator('[name=mode]').select_option('rendered')
+                create.locator('[name=expression]').fill('.price')
+                create.get_by_role('button', name='Add workflow').click()
+                expect(page.get_by_role('status')).to_contain_text('Configuration saved.')
+                saved = json.loads(config.read_text())
+                assert saved['html_selectors']['https://example.org/catalog'] == '.price'
+                assert saved['render_js'] == ['https://example.org/catalog']
                 page.set_viewport_size({'width': 390, 'height': 844})
                 assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
                 browser.close()

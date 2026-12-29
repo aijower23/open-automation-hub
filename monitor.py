@@ -16,7 +16,9 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlencode, urlsplit
 
 
-VERSION = '0.2.0rc1'
+from html_monitor import extract_text, parse_selector, fetch_rendered
+
+VERSION = '0.2.0rc2.dev0'
 
 
 def fingerprint(data):
@@ -115,8 +117,8 @@ def numeric_match(item, rule):
     return type(item) in (int, float) and OPS[rule['op']](item, rule['value'])
 
 
-def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None, new_items=False, item_filter=None, include_details=False, feed=False, numeric_filter=None):
-    data = fetcher(url)
+def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None, new_items=False, item_filter=None, include_details=False, feed=False, numeric_filter=None, selector=None, render_js=False):
+    data = fetch_rendered(url, selector) if render_js else fetcher(url)
     if len(data) > 5_000_000:
         raise ValueError('Response exceeds 5 MB')
     key = url
@@ -137,8 +139,14 @@ def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=No
         items = feed_entries(data)
         data = json.dumps(items, sort_keys=True).encode()
         key = json.dumps([url, 'feed'])
+    if selector is not None:
+        items = extract_text(data, selector)
+        if not items:
+            raise ValueError('CSS selector matched no elements')
+        data = json.dumps(items, ensure_ascii=False).encode('utf-8')
+        key = json.dumps([url, 'html', selector, render_js])
     if new_items:
-        if feed:
+        if feed or selector is not None:
             pass
         elif json_path is not None:
             items = json.loads(data)
@@ -212,11 +220,22 @@ def validate_config(config):
             not isinstance(url, str) or url not in urls or url in patterns or url in paths
             for url in feeds):
         raise ValueError('feeds must list configured URLs without other extraction')
+    selectors = config.get('html_selectors', {})
+    if not isinstance(selectors, dict):
+        raise ValueError('html_selectors must be an object')
+    for url, selector in selectors.items():
+        if url not in urls or url in patterns or url in paths or url in feeds:
+            raise ValueError('HTML selectors must use a configured URL without other extraction')
+        parse_selector(selector)
+    rendered = config.get('render_js', [])
+    if not isinstance(rendered, list) or any(
+            not isinstance(url, str) or url not in selectors for url in rendered):
+        raise ValueError('render_js requires HTML selectors')
     item_urls = config.get('new_items', [])
     if not isinstance(item_urls, list) or any(
-            not isinstance(url, str) or (url not in patterns and url not in paths and url not in feeds)
+            not isinstance(url, str) or (url not in patterns and url not in paths and url not in feeds and url not in selectors)
             for url in item_urls):
-        raise ValueError('new_items must list URLs with regex or JSON extraction')
+        raise ValueError('new_items must list URLs with structured extraction')
     filters = config.get('item_filters', {})
     if not isinstance(filters, dict):
         raise ValueError('item_filters must be an object')
@@ -279,7 +298,9 @@ def main():
                       item_filter=config.get('item_filters', {}).get(url),
                       include_details=config.get('include_details', False),
                       feed=url in config.get('feeds', []),
-                      numeric_filter=config.get('numeric_filters', {}).get(url))
+                      numeric_filter=config.get('numeric_filters', {}).get(url),
+                      selector=config.get('html_selectors', {}).get(url),
+                      render_js=url in config.get('render_js', []))
                 temp = path.with_name(path.name + '.tmp')
                 temp.write_text(json.dumps(state, indent=2), encoding='utf-8')
                 temp.replace(path)
