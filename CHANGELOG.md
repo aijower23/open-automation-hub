@@ -1,14 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-rc.2 (2026-12-29)
 
 - Add Windows double-click launchers and a no-credentials offline demo.
 - Add bounded local run history and a recent-checks panel in the editor.
 - Add Windows CI and contributor onboarding.
-
 - Add ordered notification actions per workflow with drag-and-drop and keyboard controls.
 - Preserve independent delivery baselines across partial failures and restarts.
-
 - Add dependency-free HTML text selectors and experimental optional Chromium rendering.
 - Add HTML modes to the local editor and integration/browser coverage.
 - Add five editable site-independent workflow templates.
