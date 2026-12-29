@@ -36,3 +36,16 @@ class EditorTests(unittest.TestCase):
         self.assertIn('value="new" selected', page)
         self.assertIn('action="/"', page)
         self.assertIn('Replace the sample CSS selector', page)
+
+    def test_history_display_and_escaping(self):
+        from monitor import workflow_id
+        url = 'https://example.com'
+        history = [{'workflow': workflow_id(url), 'status': 'failed',
+                    'time': '2026-12-29T11:00:00+00:00', 'detail': '<script>bad</script>'},
+                   {'workflow': workflow_id('https://deleted.invalid'), 'status': 'notified',
+                    'time': '2026-12-29T11:00:00+00:00', 'detail': ''}]
+        page = render({'urls': [url]}, 'token', history=history)
+        self.assertIn('Check failed', page)
+        self.assertIn('&lt;script&gt;bad&lt;/script&gt;', page)
+        self.assertNotIn('deleted.invalid', page)
+        self.assertIn('History is unavailable', render({'urls': [url]}, 'token', history_error=True))

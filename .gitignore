@@ -229,3 +229,6 @@ __marimo__/
 /state.json.tmp
 
 /.oah-config-*
+
+/state.json.history.json
+/.oah-history-*

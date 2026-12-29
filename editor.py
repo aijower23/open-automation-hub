@@ -6,10 +6,11 @@ import json
 import re
 import secrets
 import tempfile
+import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from monitor import CHANNELS, validate_config
+from monitor import CHANNELS, validate_config, history_path, read_history, workflow_id
 
 MODES = {'website': 'Whole website', 'regex': 'Text pattern',
          'json': 'JSON API', 'feed': 'RSS / Atom',
@@ -143,7 +144,26 @@ def workflow_form(config, token, url=None, preset=None):
     </form>'''
 
 
-def render(config, token, message='', preset=None):
+def history_panel(urls, history, history_error=False):
+    labels = {'baseline': 'Baseline established', 'unchanged': 'No change',
+              'notified': 'Notification sent', 'action_failed': 'Action failed', 'failed': 'Check failed'}
+    names = {workflow_id(url): url for url in urls}
+    rows = []
+    for row in reversed(history or []):
+        if row['workflow'] not in names:
+            continue
+        rows.append(f'<li><span class="run-source">{esc(names[row["workflow"]])}</span>'
+                    f'<span class="run-status {esc(row["status"])}">{esc(labels[row["status"]])}</span>'
+                    f'<small>{esc(row["time"])}{(" · " + esc(row["detail"])) if row["detail"] else ""}</small></li>')
+        if len(rows) >= 20:
+            break
+    body = '<p>History is unavailable. Check the monitor log.</p>' if history_error else (
+        '<ul class="runs">' + ''.join(rows) + '</ul>' if rows else
+        '<p>No checks recorded yet. Start the monitor to see its results here.</p>')
+    return '<div class="panel"><h2>Recent checks</h2><p><a href="/">Refresh results</a> · Last 20 for configured workflows</p>' + body + '</div>'
+
+
+def render(config, token, message='', preset=None, history=None, history_error=False):
     # A malformed local configuration can still be repaired in the raw JSON panel.
     try:
         validate_config(config)
@@ -177,10 +197,12 @@ def render(config, token, message='', preset=None):
     textarea{{min-height:250px;font-family:monospace}}.settings{{display:flex;gap:20px;align-items:end;flex-wrap:wrap}}.settings input[type=checkbox]{{display:inline;width:auto;margin-right:8px}}
     .notice{{padding:12px 16px;background:#e4f2ed;border-radius:8px;overflow-wrap:anywhere}}details summary{{cursor:pointer}}
     @media(max-width:950px){{.flow{{grid-template-columns:1fr 1fr}}section::after{{display:none}}}}@media(max-width:540px){{main{{padding:12px}}.flow{{grid-template-columns:1fr}}.panel{{padding:14px}}}}
+    .runs{{padding:0;list-style:none;margin:0}}.runs li{{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;border-top:1px solid #dbe4e4;padding:10px 0}}.run-source{{flex:1 1 300px;overflow-wrap:anywhere;min-width:0}}.run-status{{border-radius:5px;padding:3px 7px;background:#e4f2ed}}.run-status.failed,.run-status.action_failed{{background:#fce5e3;color:#842b26}}.runs small{{flex:0 1 auto;overflow-wrap:anywhere}}
     .action-list{{list-style:none;padding:0;margin:8px 0}}.action-list li{{background:white;border:1px solid #a4bcbf;border-radius:6px;margin-bottom:6px;padding:7px;cursor:grab;overflow-wrap:anywhere}}.action-list li:focus-within{{outline:2px solid #a4bcbf}}.action-list button,.action-controls>button{{font-size:12px;padding:5px 7px;margin:4px 4px 0 0}}.action-controls select{{margin-bottom:4px}}button:disabled{{opacity:.45;cursor:default}}
     </style><script src="/editor.js" defer></script></head><body><header><h1>Open Automation Hub</h1><span>Local workflow editor</span></header>
     <main>{f'<p role="status" class="notice">{esc(message)}</p>' if message else ''}
     <div class="panel"><h2>New workflow</h2>{f'<nav aria-label="Workflow templates" class="templates">{template_links}</nav>{hint}' if builder else ""}{builder or '<p>Repair the configuration in Advanced JSON before adding workflows.</p>'}</div>
+    {history_panel(urls, history, history_error)}
     <h2>Saved workflows · {len(urls)}</h2>{cards or '<p>No valid workflows configured.</p>'}
     {f'<div class="panel"><h2>Monitor settings</h2><form method="post" action="/" class="settings">{token_field}<label>Polling interval (seconds)<input type="number" min="30" name="interval" required value="{esc(config.get("interval_seconds",300))}"></label><label><input type="checkbox" name="details" value="yes" {"checked" if config.get("include_details") else ""}>Include entry previews</label><button name="action" value="settings">Save settings</button></form></div>' if valid else ''}
     <details class="panel" {'open' if not valid and config != {'urls': []} else ''}><summary>Advanced JSON</summary><form method="post" action="/">{token_field}
@@ -206,7 +228,7 @@ def save_config(path, config):
             temp.unlink(missing_ok=True)
 
 
-def handler_for(path, token, host):
+def handler_for(path, token, host, state_path=None):
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
             super().setup()
@@ -218,7 +240,12 @@ def handler_for(path, token, host):
             except (ValueError, OSError):
                 config = {'urls': []}
                 message = message or 'Could not read configuration; save a valid replacement.'
-            body = render(config, token, message, preset).encode()
+            try:
+                history = read_history(history_path(state_path)) if state_path is not None else []
+                history_error = False
+            except (OSError, ValueError, TypeError):
+                history, history_error = [], True
+            body = render(config, token, message, preset, history, history_error).encode()
             self.send_response(status)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.send_header('Content-Length', str(len(body)))
@@ -315,10 +342,17 @@ def main():
     parser = argparse.ArgumentParser(description='Local workflow editor')
     parser.add_argument('--config', type=Path, default=Path('config.json'))
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--state', type=Path, default=Path('state.json'))
+    parser.add_argument('--open-browser', action='store_true')
     args = parser.parse_args()
     host = f'127.0.0.1:{args.port}'
-    with HTTPServer(('127.0.0.1', args.port), handler_for(args.config, secrets.token_hex(32), host)) as server:
+    with HTTPServer(('127.0.0.1', args.port), handler_for(args.config, secrets.token_hex(32), host, args.state)) as server:
         print(f'Open http://{host}', flush=True)
+        if args.open_browser:
+            try:
+                webbrowser.open(f'http://{host}')
+            except webbrowser.Error:
+                print('Open the address manually.', flush=True)
         server.serve_forever()
 
 

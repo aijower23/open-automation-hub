@@ -70,6 +70,9 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn('Website changed:', changed.stdout)
         self.assertNotEqual(initial, self.state.read_bytes())
         self.assertEqual(poll().stdout, '')
+        history = json.loads(self.state.with_name(self.state.name + '.history.json').read_text())
+        self.assertEqual([r['status'] for r in history], ['baseline','failed','notified','unchanged'])
+        self.assertNotIn(url, json.dumps(history))
 
     def test_cli_preflight_and_version(self):
         command = [sys.executable, str(ROOT / 'monitor.py')]
@@ -172,3 +175,16 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, '')
         self.assertIn('Actions failed: telegram', result.stderr)
+
+    def test_history_limit_and_invalid_history(self):
+        from monitor import record_history, read_history, HISTORY_LIMIT, history_path
+        path = history_path(self.state)
+        for i in range(HISTORY_LIMIT + 2):
+            record_history(path, 'https://example.com/private', 'failed', str(i))
+        rows = read_history(path)
+        self.assertEqual(len(rows), HISTORY_LIMIT)
+        self.assertEqual(rows[0]['detail'], '2')
+        path.write_text('{"invalid": true}')
+        with self.assertRaises(ValueError):
+            read_history(path)
+        self.assertEqual(path.read_text(), '{"invalid": true}')
