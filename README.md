@@ -1,6 +1,13 @@
 # Open Automation Hub
 
-An early-stage, self-hosted Python toolkit for monitoring websites and automating notifications. The goal is to make small automation workflows accessible without a paid platform.
+[![Tests](https://github.com/aijower23/open-automation-hub/actions/workflows/tests.yml/badge.svg)](https://github.com/aijower23/open-automation-hub/actions/workflows/tests.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Monitor public websites, APIs and feeds, filter relevant changes, and send notifications to multiple channels. Open Automation Hub is an early-stage, self-hosted Python toolkit for small automations without a paid platform. It runs locally and needs no account for console notifications.
+
+**[Download a release](https://github.com/aijower23/open-automation-hub/releases)** · [Try current development source](https://github.com/aijower23/open-automation-hub/archive/refs/heads/main.zip) · [Contribute](CONTRIBUTING.md)
+
+The features listed below describe current development source; older release candidates may not include all of them.
 
 ## Use cases
 
@@ -23,6 +30,30 @@ The project is site-independent. Its long-term goal is a modular, self-hosted au
 - No third-party runtime Python dependencies for ordinary HTTP monitoring. Optional rendered HTML uses Playwright and Chromium.
 
 ## Quick start
+
+### Windows (no terminal commands)
+
+1. Install Python 3.10+ and enable the PATH option if offered.
+2. Download and extract the development ZIP. Open the folder containing `editor.py`.
+3. Double-click `start-editor.bat`. The local browser editor opens.
+4. Add a permitted website or API and choose **console** as the first notification action.
+5. Save the workflow and double-click `start-monitor.bat`. Keep both windows open.
+6. Refresh the editor's **Recent checks** panel to see the result. The first check establishes a baseline without sending an alert.
+
+For other notification channels, configure the environment variables documented below before starting the monitor. Stop and restart the monitor after editing a workflow.
+
+### Offline demo (all platforms)
+
+From the extracted project folder run:
+
+```sh
+python scripts/demo.py
+```
+
+The demonstration starts a temporary local JSON catalog, applies a numeric price filter, detects a new matching item, prints a console notification and verifies the saved run history. It uses no external site, API credentials or real configuration files.
+
+### Terminal quick start
+
 
 Requires Python 3.10 or newer. Clone or download this repository and open a terminal in its directory.
 
@@ -84,14 +115,16 @@ By default the prototype compares entire response bodies, so dynamic content can
 
 ## Roadmap
 
-- Structured HTML selectors and optional JavaScript rendering
-- Stable entry identifiers and persistent event history
+- More CSS selector support and reliable rendering
+- Stable entry identifiers and durable event delivery
 - Independent schedules and additional action types
-- Dashboard with execution controls and status
+- Dashboard execution controls and independent scheduling
 
 ## Contributing
 
-Issues and pull requests are welcome. Please describe proposed changes and include tests where appropriate.
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for a reproducible development setup, suggested starter tasks and how to report bugs. For vulnerabilities see [SECURITY.md](SECURITY.md).
+
+If you try the project, feedback about installation, supported use cases and confusing workflow controls is especially valuable. Please do not send private URLs or credentials.
 
 ## License
 
@@ -174,6 +207,10 @@ Actions run in the listed order. Available actions are `console`, `telegram`, `e
 
 Run `python editor.py` and open http://127.0.0.1:8765. Create and edit website, regex, HTML, rendered HTML, JSON API or RSS/Atom workflows using four connected form sections: source, extraction, trigger/filter and notification. Set text or numeric conditions for new entries, and adjust the polling interval or preview settings. Expand saved workflows to edit or remove them (at least one valid URL must remain). Advanced JSON remains available. Add notification actions in the fourth section, drag them into order (or use Up/Down), and remove them as needed. An empty action list uses the process default. Restart the monitor after saving. This is a single-user linear workflow editor, not a hosted service or arbitrary drag-and-drop graph builder. Do not expose it through a proxy or public port.
 
+### Recent checks
+
+The monitor records up to 200 recent check results in a file beside the state file (`state.json.history.json` by default). The editor displays the latest 20 matching your configured workflows, including baseline, no change, notification sent, action failure and check failure. Refresh to update. If using a custom state file, pass the same `--state PATH` to both programs. The history contains a URL fingerprint, timestamp, status and limited error type/channel details, not page content or secrets. Keep state/history local; copying history alone does not reconstruct workflow URLs. History is diagnostic, not a durable event queue.
+
 ### Integration tests
 
 The test suite includes real local HTTP requests, CLI runs and configuration form submissions. An optional Playwright browser smoke test is run by GitHub Actions; it needs Chromium and Playwright only for development. External notification providers need user-supplied credentials and are unit-tested with mocks, not live accounts.
@@ -186,7 +223,7 @@ The test suite includes real local HTTP requests, CLI runs and configuration for
 4. Start the monitor with the existing state. Unchanged whole-page workflows keep their baseline; new extraction rules establish a fresh baseline on their first successful check.
 5. If notification credentials are configured, verify delivery in a test workflow before relying on it.
 
-This release candidate is intended for evaluation. Third-party notification delivery requires a live account test; Optional browser-rendered websites are experimental; arbitrary multi-step automations are not supported yet.
+This software is intended for evaluation. Third-party notification delivery requires a live account test; Optional browser-rendered websites are experimental; arbitrary multi-step automations are not supported yet.
 
 ## HTML element monitoring (development)
 

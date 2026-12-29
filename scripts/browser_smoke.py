@@ -1,5 +1,6 @@
 """Optional real-browser smoke test (Playwright is a development dependency)."""
 import json
+import hashlib
 import socket
 import subprocess
 import sys
@@ -15,12 +16,13 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     with tempfile.TemporaryDirectory() as folder:
         config = Path(folder) / 'config.json'
+        state = Path(folder) / 'state.json'
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
         address = f'http://127.0.0.1:{port}'
         process = subprocess.Popen([sys.executable, str(ROOT / 'editor.py'),
-                                    '--config', str(config), '--port', str(port)])
+                                    '--config', str(config), '--state', str(state), '--port', str(port)])
         try:
             for _ in range(50):
                 try:
@@ -77,6 +79,12 @@ def main():
                 saved = json.loads(config.read_text())
                 assert saved['html_selectors']['https://example.org/catalog'] == '.price'
                 assert saved['render_js'] == ['https://example.org/catalog']
+                state.with_name(state.name + '.history.json').write_text(json.dumps([{
+                    'workflow': hashlib.sha256(b'https://example.com/api').hexdigest(),
+                    'status': 'notified', 'time': '2026-12-29T11:00:00+00:00', 'detail': ''
+                }]))
+                page.get_by_role('link', name='Refresh results').click()
+                expect(page.locator('.runs')).to_contain_text('Notification sent')
                 page.set_viewport_size({'width': 390, 'height': 844})
                 assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
                 browser.close()

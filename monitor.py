@@ -10,6 +10,8 @@ import operator
 import math
 import smtplib
 import ssl
+import tempfile
+from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -131,15 +133,18 @@ def apply_snapshot(key, snapshot, state, message_for, notifier, actions, action_
     # Discard baselines of actions removed from this extraction, so re-adding
     # a channel starts from the current observation instead of stale history.
     inactive = [json.dumps(['action', c, key]) for c in CHANNELS if c not in (actions or ())]
+    baseline = key not in state
+    notified = False
     if not actions:
-        if key in state:
+        if not baseline:
             message = message_for(state[key])
             if message:
                 notifier(message)
+                notified = True
         state[key] = snapshot
         for action_key in inactive:
             state.pop(action_key, None)
-        return
+        return 'baseline' if baseline else 'notified' if notified else 'unchanged'
     for action_key in inactive:
         state.pop(action_key, None)
     failed = []
@@ -151,6 +156,7 @@ def apply_snapshot(key, snapshot, state, message_for, notifier, actions, action_
             if message:
                 try:
                     action_notifier(message, channel)
+                    notified = True
                 except Exception:
                     state[action_key] = previous
                     failed.append(channel)
@@ -159,6 +165,7 @@ def apply_snapshot(key, snapshot, state, message_for, notifier, actions, action_
     state[key] = snapshot
     if failed:
         raise ActionDeliveryError(', '.join(failed))
+    return 'baseline' if baseline else 'notified' if notified else 'unchanged'
 
 
 def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None, new_items=False, item_filter=None, include_details=False, feed=False, numeric_filter=None, selector=None, render_js=False, actions=None, action_notifier=notify):
@@ -217,10 +224,9 @@ def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=No
                     message = (message + '\n' + details)[:3500]
                 return message
             return None
-        apply_snapshot(key, sorted(encoded), state, new_message, notifier, actions, action_notifier)
-        return
+        return apply_snapshot(key, sorted(encoded), state, new_message, notifier, actions, action_notifier)
     digest = fingerprint(data)
-    apply_snapshot(key, digest, state,
+    return apply_snapshot(key, digest, state,
                    lambda previous: f'Website changed: {url}' if previous != digest else None,
                    notifier, actions, action_notifier)
 
@@ -312,6 +318,55 @@ def validate_config(config):
     return interval
 
 
+HISTORY_LIMIT = 200
+HISTORY_STATUSES = ('baseline', 'unchanged', 'notified', 'action_failed', 'failed')
+
+
+def history_path(state_path):
+    return state_path.with_name(state_path.name + '.history.json')
+
+
+def workflow_id(url):
+    return fingerprint(url.encode('utf-8'))
+
+
+def read_history(path):
+    if not path.exists():
+        return []
+    with path.open(encoding='utf-8') as handle:
+        raw = handle.read(250_001)
+    if len(raw) > 250_000:
+        raise ValueError('History exceeds size limit')
+    rows = json.loads(raw)
+    if not isinstance(rows, list) or len(rows) > HISTORY_LIMIT:
+        raise ValueError('Invalid history')
+    for row in rows:
+        if (not isinstance(row, dict) or not isinstance(row.get('workflow'), str)
+                or not re.fullmatch(r'[0-9a-f]{64}', row['workflow'])
+                or row.get('status') not in HISTORY_STATUSES
+                or not isinstance(row.get('time'), str) or len(row['time']) > 40
+                or not isinstance(row.get('detail'), str) or len(row['detail']) > 150):
+            raise ValueError('Invalid history record')
+    return rows
+
+
+def record_history(path, url, status, detail=''):
+    rows = read_history(path)
+    rows.append({'workflow': workflow_id(url), 'status': status,
+                 'time': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                 'detail': detail[:150]})
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                         prefix='.oah-history-', delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(rows[-HISTORY_LIMIT:], handle, ensure_ascii=True)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description='Monitor HTTP resources for changes')
     parser.add_argument('--version', action='version', version=f'Open Automation Hub {VERSION}')
@@ -345,9 +400,10 @@ def main():
         failed = False
         for url in config['urls']:
             delivery_failed = False
+            status, detail = 'failed', ''
             try:
                 try:
-                    check(url, state, pattern=config.get('patterns', {}).get(url),
+                    status = check(url, state, pattern=config.get('patterns', {}).get(url),
                           json_path=config.get('json_paths', {}).get(url),
                           new_items=url in config.get('new_items', []),
                           item_filter=config.get('item_filters', {}).get(url),
@@ -359,6 +415,7 @@ def main():
                           actions=config.get('actions', {}).get(url))
                 except ActionDeliveryError as exc:
                     delivery_failed = failed = True
+                    status, detail = 'action_failed', str(exc)
                     logging.warning('Actions failed: %s', exc)
                 temp = path.with_name(path.name + '.tmp')
                 temp.write_text(json.dumps(state, indent=2), encoding='utf-8')
@@ -367,7 +424,12 @@ def main():
                     logging.info('Check completed')
             except Exception as exc:
                 failed = True
+                status, detail = 'failed', type(exc).__name__
                 logging.warning('Check failed (%s)', type(exc).__name__)
+            try:
+                record_history(history_path(path), url, status, detail)
+            except (OSError, ValueError, TypeError) as exc:
+                logging.warning('History unavailable (%s)', type(exc).__name__)
         if args.once:
             return int(failed)
         time.sleep(interval)

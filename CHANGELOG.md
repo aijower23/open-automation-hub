@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add Windows double-click launchers and a no-credentials offline demo.
+- Add bounded local run history and a recent-checks panel in the editor.
+- Add Windows CI and contributor onboarding.
+
 - Add ordered notification actions per workflow with drag-and-drop and keyboard controls.
 - Preserve independent delivery baselines across partial failures and restarts.
 
