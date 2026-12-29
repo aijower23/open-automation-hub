@@ -69,8 +69,14 @@ def notify_email(message):
         client.send_message(email)
 
 
-def notify(message):
-    channel = os.getenv('OAH_NOTIFICATION_CHANNEL', 'telegram')
+CHANNELS = ('console', 'telegram', 'email', 'discord', 'webhook')
+
+
+def notify(message, channel=None):
+    explicit = channel is not None
+    channel = channel if explicit else os.getenv('OAH_NOTIFICATION_CHANNEL', 'telegram')
+    if explicit and channel == 'telegram' and not (os.getenv('TELEGRAM_BOT_TOKEN') and os.getenv('TELEGRAM_CHAT_ID')):
+        raise ValueError('Explicit Telegram action requires credentials')
     if channel == 'telegram':
         notify_telegram(message)
     elif channel == 'console':
@@ -117,7 +123,45 @@ def numeric_match(item, rule):
     return type(item) in (int, float) and OPS[rule['op']](item, rule['value'])
 
 
-def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None, new_items=False, item_filter=None, include_details=False, feed=False, numeric_filter=None, selector=None, render_js=False):
+class ActionDeliveryError(RuntimeError):
+    pass
+
+
+def apply_snapshot(key, snapshot, state, message_for, notifier, actions, action_notifier):
+    # Discard baselines of actions removed from this extraction, so re-adding
+    # a channel starts from the current observation instead of stale history.
+    inactive = [json.dumps(['action', c, key]) for c in CHANNELS if c not in (actions or ())]
+    if not actions:
+        if key in state:
+            message = message_for(state[key])
+            if message:
+                notifier(message)
+        state[key] = snapshot
+        for action_key in inactive:
+            state.pop(action_key, None)
+        return
+    for action_key in inactive:
+        state.pop(action_key, None)
+    failed = []
+    for channel in actions:
+        action_key = json.dumps(['action', channel, key])
+        previous = state.get(action_key, state.get(key))
+        if previous is not None:
+            message = message_for(previous)
+            if message:
+                try:
+                    action_notifier(message, channel)
+                except Exception:
+                    state[action_key] = previous
+                    failed.append(channel)
+                    continue
+        state[action_key] = snapshot
+    state[key] = snapshot
+    if failed:
+        raise ActionDeliveryError(', '.join(failed))
+
+
+def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None, new_items=False, item_filter=None, include_details=False, feed=False, numeric_filter=None, selector=None, render_js=False, actions=None, action_notifier=notify):
     data = fetch_rendered(url, selector) if render_js else fetcher(url)
     if len(data) > 5_000_000:
         raise ValueError('Response exceeds 5 MB')
@@ -164,20 +208,21 @@ def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=No
         if item_filter is not None:
             encoded = {item for item in encoded if re.search(item_filter, item)}
         key = json.dumps([key, 'new_items']) if item_filter is None else json.dumps([key, 'new_items', item_filter])
-        if key in state:
-            added = sorted(encoded - set(state[key]))
+        def new_message(previous):
+            added = sorted(encoded - set(previous))
             if added:
                 message = f'New entries ({len(added)}): {url}'
                 if include_details:
                     details = '\n'.join('- ' + item[:300] for item in added[:10])
                     message = (message + '\n' + details)[:3500]
-                notifier(message)
-        state[key] = sorted(encoded)
+                return message
+            return None
+        apply_snapshot(key, sorted(encoded), state, new_message, notifier, actions, action_notifier)
         return
     digest = fingerprint(data)
-    if key in state and state[key] != digest:
-        notifier(f'Website changed: {url}')
-    state[key] = digest
+    apply_snapshot(key, digest, state,
+                   lambda previous: f'Website changed: {url}' if previous != digest else None,
+                   notifier, actions, action_notifier)
 
 
 def validate_config(config):
@@ -256,6 +301,14 @@ def validate_config(config):
                 or type(rule.get('value')) not in (int, float)
                 or not math.isfinite(rule['value'])):
             raise ValueError('Invalid numeric filter')
+    actions = config.get('actions', {})
+    if not isinstance(actions, dict):
+        raise ValueError('actions must be an object')
+    for url, channels in actions.items():
+        if (url not in urls or not isinstance(channels, list) or not channels
+                or any(not isinstance(c, str) or c not in CHANNELS for c in channels)
+                or len(set(channels)) != len(channels)):
+            raise ValueError('Actions require a configured URL and unique supported channels')
     return interval
 
 
@@ -291,20 +344,27 @@ def main():
     while True:
         failed = False
         for url in config['urls']:
+            delivery_failed = False
             try:
-                check(url, state, pattern=config.get('patterns', {}).get(url),
-                      json_path=config.get('json_paths', {}).get(url),
-                      new_items=url in config.get('new_items', []),
-                      item_filter=config.get('item_filters', {}).get(url),
-                      include_details=config.get('include_details', False),
-                      feed=url in config.get('feeds', []),
-                      numeric_filter=config.get('numeric_filters', {}).get(url),
-                      selector=config.get('html_selectors', {}).get(url),
-                      render_js=url in config.get('render_js', []))
+                try:
+                    check(url, state, pattern=config.get('patterns', {}).get(url),
+                          json_path=config.get('json_paths', {}).get(url),
+                          new_items=url in config.get('new_items', []),
+                          item_filter=config.get('item_filters', {}).get(url),
+                          include_details=config.get('include_details', False),
+                          feed=url in config.get('feeds', []),
+                          numeric_filter=config.get('numeric_filters', {}).get(url),
+                          selector=config.get('html_selectors', {}).get(url),
+                          render_js=url in config.get('render_js', []),
+                          actions=config.get('actions', {}).get(url))
+                except ActionDeliveryError as exc:
+                    delivery_failed = failed = True
+                    logging.warning('Actions failed: %s', exc)
                 temp = path.with_name(path.name + '.tmp')
                 temp.write_text(json.dumps(state, indent=2), encoding='utf-8')
                 temp.replace(path)
-                logging.info('Check completed')
+                if not delivery_failed:
+                    logging.info('Check completed')
             except Exception as exc:
                 failed = True
                 logging.warning('Check failed (%s)', type(exc).__name__)

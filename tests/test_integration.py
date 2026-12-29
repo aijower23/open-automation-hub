@@ -124,14 +124,20 @@ class IntegrationTests(unittest.TestCase):
         base = {'token': 'test-token', 'action': 'workflow',
                 'url': 'https://example.com/api', 'mode': 'json',
                 'expression': '["items"]', 'trigger': 'new',
-                'numeric_path': '["price"]', 'numeric_op': 'lt', 'numeric_value': '100'}
+                'numeric_path': '["price"]', 'numeric_op': 'lt', 'numeric_value': '100', 'actions': 'console,email'}
         self.assertEqual(submit(dict(base, token='bad')), 403)
         self.assertEqual(submit(base, 'https://example.org'), 403)
         self.assertFalse(self.config.exists())
         self.assertEqual(submit(base), 200)
         saved = json.loads(self.config.read_text())
         self.assertEqual(saved['numeric_filters'][base['url']]['value'], 100)
+        self.assertEqual(saved['actions'][base['url']], ['console', 'email'])
+        with urlopen(url + '/editor.js', timeout=5) as response:
+            self.assertIn('application/javascript', response.headers['Content-Type'])
+            self.assertIn(b'dragstart', response.read())
         old_bytes = self.config.read_bytes()
+        self.assertEqual(submit(dict(base, original=base['url'], actions='email,email')), 400)
+        self.assertEqual(self.config.read_bytes(), old_bytes)
         self.assertEqual(submit(dict(base, original=base['url'], expression='invalid')), 400)
         self.assertEqual(self.config.read_bytes(), old_bytes)
         self.assertEqual(submit(dict(base, original=base['url'], numeric_value='80')), 200)
@@ -143,3 +149,26 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(final['urls'], [other])
         self.assertEqual(final['numeric_filters'], {})
         self.assertEqual(final['new_items'], [])
+        self.assertEqual(final['actions'], {})
+
+    def test_partial_delivery_persists_across_restarts(self):
+        Source.payload, Source.status = b'old', 200
+        url = self.start_server(Source)
+        self.config.write_text(json.dumps({'urls': [url], 'actions': {url: ['telegram', 'console']}}))
+        env = dict(os.environ)
+        for key in ('TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'):
+            env.pop(key, None)
+        def poll():
+            return subprocess.run([sys.executable, str(ROOT / 'monitor.py'), '--once',
+                '--config', str(self.config), '--state', str(self.state)],
+                capture_output=True, text=True, env=env, timeout=10)
+        self.assertEqual(poll().returncode, 0)
+        Source.payload = b'new'
+        result = poll()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Website changed:', result.stdout)
+        self.assertIn('Actions failed: telegram', result.stderr)
+        result = poll()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('Actions failed: telegram', result.stderr)

@@ -86,7 +86,7 @@ By default the prototype compares entire response bodies, so dynamic content can
 
 - Structured HTML selectors and optional JavaScript rendering
 - Stable entry identifiers and persistent event history
-- Multiple actions per workflow and independent schedules
+- Independent schedules and additional action types
 - Dashboard with execution controls and status
 
 ## Contributing
@@ -146,7 +146,7 @@ Set the environment variable `OAH_NOTIFICATION_CHANNEL` to one of:
 | discord | DISCORD_WEBHOOK_URL |
 | webhook | OAH_WEBHOOK_URL |
 
-Email uses implicit TLS. Webhooks require HTTPS and receive a JSON object with a message field (Discord receives content instead). One channel is selected per process. Never commit credentials or webhook URLs.
+Email uses implicit TLS. Webhooks require HTTPS and receive a JSON object with a message field (Discord receives content instead). The process channel is the default for workflows without explicit actions. Never commit credentials or webhook URLs.
 
 ## Docker
 
@@ -158,9 +158,21 @@ docker run --rm --mount type=bind,source="$(pwd)/data",target=/data open-automat
 
 Omit --once for continuous polling. Supply notification credentials using a private environment file outside the repository. The container runs as a non-root user.
 
+### Multiple notification actions
+
+Add an optional mapping to your configuration, using a URL already listed in `urls`:
+
+```json
+"actions": {
+  "https://example.com/api/status": ["console", "telegram", "email"]
+}
+```
+
+Actions run in the listed order. Available actions are `console`, `telegram`, `email`, `discord` and `webhook`, each at most once per workflow. Each provider still uses its existing environment variables; explicit Telegram requires both credentials. A failure does not prevent later actions from running. Each action keeps its own last successful snapshot, so successful actions are not repeated on the next poll while an unsuccessful one retries against the current source contents. Partial failures return exit code 1 in one-shot mode. This is snapshot-based retry, not a durable event queue: intermediate changes may be missed and a crash before saving state can duplicate delivery.
+
 ## Local browser editor
 
-Run `python editor.py` and open http://127.0.0.1:8765. Create and edit website, regex, HTML, rendered HTML, JSON API or RSS/Atom workflows using four connected form sections: source, extraction, trigger/filter and notification. Set text or numeric conditions for new entries, and adjust the polling interval or preview settings. Expand saved workflows to edit or remove them (at least one valid URL must remain). Advanced JSON remains available. Notifications use the channel configured in the monitor process environment. Restart the monitor after saving. This is a single-user linear workflow editor, not a hosted service or arbitrary drag-and-drop graph builder. Do not expose it through a proxy or public port.
+Run `python editor.py` and open http://127.0.0.1:8765. Create and edit website, regex, HTML, rendered HTML, JSON API or RSS/Atom workflows using four connected form sections: source, extraction, trigger/filter and notification. Set text or numeric conditions for new entries, and adjust the polling interval or preview settings. Expand saved workflows to edit or remove them (at least one valid URL must remain). Advanced JSON remains available. Add notification actions in the fourth section, drag them into order (or use Up/Down), and remove them as needed. An empty action list uses the process default. Restart the monitor after saving. This is a single-user linear workflow editor, not a hosted service or arbitrary drag-and-drop graph builder. Do not expose it through a proxy or public port.
 
 ### Integration tests
 

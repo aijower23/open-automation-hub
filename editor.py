@@ -9,13 +9,13 @@ import tempfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from monitor import validate_config
+from monitor import CHANNELS, validate_config
 
 MODES = {'website': 'Whole website', 'regex': 'Text pattern',
          'json': 'JSON API', 'feed': 'RSS / Atom',
          'html': 'HTML elements (CSS)', 'rendered': 'Dynamic HTML (Chromium)'}
 OPERATORS = {'lt': '<', 'le': '≤', 'eq': '=', 'ge': '≥', 'gt': '>'}
-MAPS = ('patterns', 'json_paths', 'item_filters', 'numeric_filters', 'html_selectors')
+MAPS = ('patterns', 'json_paths', 'item_filters', 'numeric_filters', 'html_selectors', 'actions')
 LISTS = ('feeds', 'new_items', 'render_js')
 TEMPLATES = {
     'updates': {'label': 'Website updates', 'mode': 'website', 'expression': '',
@@ -50,11 +50,13 @@ def remove_workflow(config, url):
 
 def add_workflow(config, url, mode, expression, *, new_items=None,
                  item_filter='', numeric_path='', numeric_op='lt',
-                 numeric_value='', original=None):
+                 numeric_value='', original=None, actions=None):
     result = copy.deepcopy(config)
     position = None
     if original is not None:
         position = result['urls'].index(original)
+        if actions is None:
+            actions = result.get('actions', {}).get(original)
         result = remove_workflow(result, original)
     if url in result.get('urls', []):
         raise ValueError('URL already configured')
@@ -85,6 +87,8 @@ def add_workflow(config, url, mode, expression, *, new_items=None,
         result.setdefault('numeric_filters', {})[url] = {
             'path': json.loads(numeric_path or '[]'), 'op': numeric_op,
             'value': float(numeric_value)}
+    if actions:
+        result.setdefault('actions', {})[url] = actions
     validate_config(result)
     return result
 
@@ -129,7 +133,10 @@ def workflow_form(config, token, url=None, preset=None):
             <div class="split"><label>Operator<select name="numeric_op">{options(OPERATORS, rule.get('op', 'lt'))}</select></label>
             <label>Value<input type="number" step="any" name="numeric_value" value="{esc(rule.get('value', ''))}"></label></div>
           </details></section>
-        <section><h3>4 · Notify</h3><p>Uses the monitor process's configured channel.</p><small>Console, Telegram, email, Discord or HTTPS webhook.</small></section>
+        <section><h3>4 · Notify</h3><div class="action-builder" data-channels="{esc(','.join(CHANNELS))}">
+          <label class="action-fallback">Actions (comma separated)<input name="actions" value="{esc(','.join(config.get('actions', {}).get(url, [])))}" placeholder="console,telegram"></label>
+          <div class="action-controls" hidden></div></div>
+          <small>Leave empty to use the process default. Credentials stay in environment variables.</small></section>
       </div>
       <button name="action" value="workflow">{'Save changes' if existing else 'Add workflow'}</button>
       {'<button class="secondary" name="action" value="delete" formnovalidate>Remove workflow</button>' if existing else ''}
@@ -154,7 +161,7 @@ def render(config, token, message='', preset=None):
     token_field = f'<input type="hidden" name="token" value="{esc(token)}">'
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Open Automation Hub</title><style>
-    *{{box-sizing:border-box}}body{{margin:0;font:15px/1.5 system-ui,sans-serif;color:#172b39;background:#f2f5f6}}
+    *{{box-sizing:border-box}}[hidden]{{display:none!important}}body{{margin:0;font:15px/1.5 system-ui,sans-serif;color:#172b39;background:#f2f5f6}}
     header{{background:#173d42;color:white;padding:22px max(18px,calc((100% - 1240px)/2));}}header h1{{margin:0;font-size:25px}}
     main{{max-width:1280px;margin:0 auto;padding:24px}}h2{{font-size:20px;margin:0 0 14px}}h3{{font-size:14px;margin:0 0 12px;color:#20665f}}
     .templates{{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}}.templates a{{color:#196c63;border:1px solid #a4bcbf;border-radius:6px;padding:7px 11px;text-decoration:none}}.templates a:focus-visible{{outline:3px solid #e5a13e;outline-offset:2px}}.template-hint{{color:#526773;font-size:13px}}
@@ -170,7 +177,8 @@ def render(config, token, message='', preset=None):
     textarea{{min-height:250px;font-family:monospace}}.settings{{display:flex;gap:20px;align-items:end;flex-wrap:wrap}}.settings input[type=checkbox]{{display:inline;width:auto;margin-right:8px}}
     .notice{{padding:12px 16px;background:#e4f2ed;border-radius:8px;overflow-wrap:anywhere}}details summary{{cursor:pointer}}
     @media(max-width:950px){{.flow{{grid-template-columns:1fr 1fr}}section::after{{display:none}}}}@media(max-width:540px){{main{{padding:12px}}.flow{{grid-template-columns:1fr}}.panel{{padding:14px}}}}
-    </style></head><body><header><h1>Open Automation Hub</h1><span>Local workflow editor</span></header>
+    .action-list{{list-style:none;padding:0;margin:8px 0}}.action-list li{{background:white;border:1px solid #a4bcbf;border-radius:6px;margin-bottom:6px;padding:7px;cursor:grab;overflow-wrap:anywhere}}.action-list li:focus-within{{outline:2px solid #a4bcbf}}.action-list button,.action-controls>button{{font-size:12px;padding:5px 7px;margin:4px 4px 0 0}}.action-controls select{{margin-bottom:4px}}button:disabled{{opacity:.45;cursor:default}}
+    </style><script src="/editor.js" defer></script></head><body><header><h1>Open Automation Hub</h1><span>Local workflow editor</span></header>
     <main>{f'<p role="status" class="notice">{esc(message)}</p>' if message else ''}
     <div class="panel"><h2>New workflow</h2>{f'<nav aria-label="Workflow templates" class="templates">{template_links}</nav>{hint}' if builder else ""}{builder or '<p>Repair the configuration in Advanced JSON before adding workflows.</p>'}</div>
     <h2>Saved workflows · {len(urls)}</h2>{cards or '<p>No valid workflows configured.</p>'}
@@ -216,7 +224,7 @@ def handler_for(path, token, host):
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
-            self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.end_headers()
             self.wfile.write(body)
 
@@ -229,7 +237,24 @@ def handler_for(path, token, host):
             except ValueError:
                 self.send_error(400)
                 return
-            if self.headers.get('Host') != host or parts.path != '/' or parts.netloc:
+            if self.headers.get('Host') != host or parts.netloc:
+                self.send_error(403)
+                return
+            if parts.path == '/editor.js' and not parts.query:
+                try:
+                    body = Path(__file__).with_name('editor.js').read_bytes()
+                except OSError:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/javascript; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if parts.path != '/':
                 self.send_error(403)
                 return
             try:
@@ -273,7 +298,8 @@ def handler_for(path, token, host):
                         config = add_workflow(config, get('url'), get('mode'), get('expression'),
                             new_items=get('trigger') == 'new', item_filter=get('item_filter'),
                             numeric_path=get('numeric_path'), numeric_op=get('numeric_op'),
-                            numeric_value=get('numeric_value'), original=get('original') or None)
+                            numeric_value=get('numeric_value'), original=get('original') or None,
+                            actions=[c.strip() for c in get('actions').split(',')] if get('actions').strip() else [])
                     else:
                         raise ValueError('Unknown action')
                 validate_config(config)
