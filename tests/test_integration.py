@@ -78,7 +78,7 @@ class IntegrationTests(unittest.TestCase):
         command = [sys.executable, str(ROOT / 'monitor.py')]
         version = subprocess.run(command + ['--version'], capture_output=True, text=True, timeout=10)
         self.assertEqual(version.returncode, 0)
-        self.assertIn('0.2.0rc2.dev0', version.stdout)
+        self.assertEqual(version.stdout.strip(), 'Open Automation Hub 0.2.0rc2')
         self.config.write_text(json.dumps({'urls': ['https://example.invalid']}))
         args = command + ['--config', str(self.config), '--state', str(self.state)]
         checked = subprocess.run(args + ['--check-config'], capture_output=True, text=True, timeout=10)

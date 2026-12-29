@@ -5,9 +5,9 @@
 
 Monitor public websites, APIs and feeds, filter relevant changes, and send notifications to multiple channels. Open Automation Hub is an early-stage, self-hosted Python toolkit for small automations without a paid platform. It runs locally and needs no account for console notifications.
 
-**[Download a release](https://github.com/aijower23/open-automation-hub/releases)** · [Try current development source](https://github.com/aijower23/open-automation-hub/archive/refs/heads/main.zip) · [Contribute](CONTRIBUTING.md)
+**[Download a release](https://github.com/aijower23/open-automation-hub/releases)** · [Current source](https://github.com/aijower23/open-automation-hub/archive/refs/heads/main.zip) · [Contribute](CONTRIBUTING.md)
 
-The features listed below describe current development source; older release candidates may not include all of them.
+Version 0.2.0-rc.2 is a release candidate for evaluation, not a production-ready service. Earlier versions do not include all features below.
 
 ## Use cases
 
@@ -18,7 +18,7 @@ The features listed below describe current development source; older release can
 
 The project is site-independent. Its long-term goal is a modular, self-hosted automation toolkit with configurable triggers, filters and actions. These use cases are examples, not guaranteed compatibility with every website.
 
-## Current features (development)
+## Current features
 
 - Monitor multiple HTTP/HTTPS URLs at configurable intervals.
 - Detect response-body changes using SHA-256 fingerprints.
@@ -34,7 +34,7 @@ The project is site-independent. Its long-term goal is a modular, self-hosted au
 ### Windows (no terminal commands)
 
 1. Install Python 3.10+ and enable the PATH option if offered.
-2. Download and extract the development ZIP. Open the folder containing `editor.py`.
+2. Download and extract the source ZIP for version 0.2.0-rc.2 (or newer). Open the folder containing `editor.py`.
 3. Double-click `start-editor.bat`. The local browser editor opens.
 4. Add a permitted website or API and choose **console** as the first notification action.
 5. Save the workflow and double-click `start-monitor.bat`. Keep both windows open.
@@ -215,17 +215,17 @@ The monitor records up to 200 recent check results in a file beside the state fi
 
 The test suite includes real local HTTP requests, CLI runs and configuration form submissions. An optional Playwright browser smoke test is run by GitHub Actions; it needs Chromium and Playwright only for development. External notification providers need user-supplied credentials and are unit-tested with mocks, not live accounts.
 
-## Upgrading from v0.1
+## Upgrading from v0.1 or 0.2.0-rc.1
 
 1. Stop the monitor and back up your local `config.json` and `state.json`.
-2. Download the new source version, keeping your private configuration and state separate.
+2. Download and extract the new source version to a new folder. Copy your local config and state into that folder (or use explicit paths). Keep them private; do not overwrite the backups. Windows users can now use the double-click launchers.
 3. Run `python monitor.py --version` and `python monitor.py --check-config`.
-4. Start the monitor with the existing state. Unchanged whole-page workflows keep their baseline; new extraction rules establish a fresh baseline on their first successful check.
-5. If notification credentials are configured, verify delivery in a test workflow before relying on it.
+4. Start the monitor with the existing state. Unchanged whole-page workflows keep their baseline; new extraction rules establish a fresh baseline on their first successful check. The editor and monitor must use the same state path to display recent results.
+5. Run the offline demo and, if notification credentials are configured, verify delivery in a test workflow before relying on it.
 
-This software is intended for evaluation. Third-party notification delivery requires a live account test; Optional browser-rendered websites are experimental; arbitrary multi-step automations are not supported yet.
+This release candidate is intended for evaluation. Third-party notification delivery requires a live account test; optional browser-rendered websites are experimental; arbitrary multi-step automations are not supported yet. To roll back, stop the new monitor and restore the previous source directory together with the backup config and state.
 
-## HTML element monitoring (development)
+## HTML element monitoring
 
 In the local editor select **HTML elements (CSS)** and enter e.g. `.product-title` or `#catalog > .price`. Or configure:
 
@@ -250,6 +250,6 @@ python -m playwright install chromium
 On supported Linux systems, install browser dependencies with `python -m playwright install --with-deps chromium`. Choose **Dynamic HTML (Chromium)** or add the same URL to `render_js`. The monitor uses a fresh sandboxed browser, waits up to 15 seconds for the first selector match after navigation, and extracts the rendered HTML. It does not handle logins, CAPTCHAs or continuously changing content. Use only trusted, permitted pages. Browser permissions and sandbox support depend on the OS; do not disable the sandbox to run untrusted pages. The standard Docker image does not include Chromium; use a local Python installation for rendered workflows.
 
 
-## Workflow templates (development)
+## Workflow templates
 
 In the local editor use the template links above the new workflow form to prefill common configurations: whole-page updates, news feeds, new listings, price/availability elements, or JSON API entries. Templates do not save or contact websites. Supply a URL, adapt the sample selector/path where needed, and save the workflow. The monitor contacts the page after you start or restart it. They are site-independent examples, not automatic website detection.

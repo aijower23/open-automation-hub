@@ -20,7 +20,7 @@ from urllib.parse import urlencode, urlsplit
 
 from html_monitor import extract_text, parse_selector, fetch_rendered
 
-VERSION = '0.2.0rc2.dev0'
+VERSION = '0.2.0rc2'
 
 
 def fingerprint(data):
