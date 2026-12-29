@@ -199,3 +199,8 @@ python -m playwright install chromium
 ```
 
 On supported Linux systems, install browser dependencies with `python -m playwright install --with-deps chromium`. Choose **Dynamic HTML (Chromium)** or add the same URL to `render_js`. The monitor uses a fresh sandboxed browser, waits up to 15 seconds for the first selector match after navigation, and extracts the rendered HTML. It does not handle logins, CAPTCHAs or continuously changing content. Use only trusted, permitted pages. Browser permissions and sandbox support depend on the OS; do not disable the sandbox to run untrusted pages. The standard Docker image does not include Chromium; use a local Python installation for rendered workflows.
+
+
+## Workflow templates (development)
+
+In the local editor use the template links above the new workflow form to prefill common configurations: whole-page updates, news feeds, new listings, price/availability elements, or JSON API entries. Templates do not save or contact websites. Supply a URL, adapt the sample selector/path where needed, and save the workflow. The monitor contacts the page after you start or restart it. They are site-independent examples, not automatic website detection.

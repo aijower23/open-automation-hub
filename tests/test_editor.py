@@ -26,3 +26,13 @@ class EditorTests(unittest.TestCase):
         from editor import add_workflow
         with self.assertRaises(ValueError):
             add_workflow({'urls': ['https://example.com']}, 'https://example.com', 'website', '')
+
+
+    def test_template_prefills_without_writing(self):
+        from editor import TEMPLATES
+        page = render({'urls': []}, 'token', preset=TEMPLATES['listings'])
+        self.assertIn('value="html" selected', page)
+        self.assertIn('value=".listing-title"', page)
+        self.assertIn('value="new" selected', page)
+        self.assertIn('action="/"', page)
+        self.assertIn('Replace the sample CSS selector', page)

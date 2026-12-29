@@ -105,6 +105,12 @@ class IntegrationTests(unittest.TestCase):
         url = self.start_server(None, server)
         with urlopen(url, timeout=5) as response:
             self.assertIn(b'New workflow', response.read())
+        with urlopen(url + '/?template=news', timeout=5) as response:
+            self.assertIn(b'value="feed" selected', response.read())
+        self.assertFalse(self.config.exists())
+        with self.assertRaises(HTTPError) as invalid_template:
+            urlopen(url + '/?template=unknown', timeout=5)
+        self.assertEqual(invalid_template.exception.code, 400)
 
         def submit(fields, origin=None):
             headers = {'Origin': origin or url}
