@@ -4,6 +4,7 @@
 
 - Add dependency-free HTML text selectors and experimental optional Chromium rendering.
 - Add HTML modes to the local editor and integration/browser coverage.
+- Add five editable site-independent workflow templates.
 
 ## 0.2.0-rc.1 (2026-12-28)
 

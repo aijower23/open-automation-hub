@@ -52,7 +52,10 @@ def main():
                 page.locator('[name=interval]').fill('600')
                 page.get_by_role('button', name='Save settings').click()
                 assert json.loads(config.read_text())['interval_seconds'] == 600
+                page.get_by_role('link', name='Price / availability').click()
                 create = page.locator('#create')
+                expect(create.locator('[name=mode]')).to_have_value('html')
+                expect(create.locator('[name=expression]')).to_have_value('.price')
                 create.locator('[name=url]').fill('https://example.org/catalog')
                 create.locator('[name=mode]').select_option('rendered')
                 create.locator('[name=expression]').fill('.price')

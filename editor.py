@@ -8,7 +8,7 @@ import secrets
 import tempfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 from monitor import validate_config
 
 MODES = {'website': 'Whole website', 'regex': 'Text pattern',
@@ -17,6 +17,18 @@ MODES = {'website': 'Whole website', 'regex': 'Text pattern',
 OPERATORS = {'lt': '<', 'le': '≤', 'eq': '=', 'ge': '≥', 'gt': '>'}
 MAPS = ('patterns', 'json_paths', 'item_filters', 'numeric_filters', 'html_selectors')
 LISTS = ('feeds', 'new_items', 'render_js')
+TEMPLATES = {
+    'updates': {'label': 'Website updates', 'mode': 'website', 'expression': '',
+                'trigger': 'change', 'hint': 'Monitor any change on a public page.'},
+    'news': {'label': 'News & announcements', 'mode': 'feed', 'expression': '',
+             'trigger': 'new', 'hint': 'Enter an RSS or Atom feed URL.'},
+    'listings': {'label': 'New listings', 'mode': 'html', 'expression': '.listing-title',
+                 'trigger': 'new', 'hint': 'Replace the sample CSS selector with your listing selector.'},
+    'price': {'label': 'Price / availability', 'mode': 'html', 'expression': '.price',
+              'trigger': 'change', 'hint': 'Replace the sample CSS selector with the price or stock element.'},
+    'api': {'label': 'API data', 'mode': 'json', 'expression': '["items"]',
+            'trigger': 'new', 'hint': 'Adjust the JSON path to the array you want to monitor.'},
+}
 
 
 def esc(value):
@@ -82,7 +94,7 @@ def options(values, current):
                    for k, v in values.items())
 
 
-def workflow_form(config, token, url=None):
+def workflow_form(config, token, url=None, preset=None):
     existing = url is not None
     url = url or ''
     mode, expression = 'website', ''
@@ -95,13 +107,15 @@ def workflow_form(config, token, url=None):
         expression = config['html_selectors'][url]
     elif url in config.get('feeds', []):
         mode = 'feed'
-    new = url in config.get('new_items', [])
+    if not existing and preset:
+        mode, expression = preset['mode'], preset['expression']
+    new = (preset['trigger'] == 'new') if not existing and preset else url in config.get('new_items', [])
     rule = config.get('numeric_filters', {}).get(url, {})
     text_filter = config.get('item_filters', {}).get(url, '')
     original = f'<input type="hidden" name="original" value="{esc(url)}">' if existing else ''
     form_id = 'edit-' + str(config['urls'].index(url)) if existing else 'create'
     return f'''
-    <form method="post" class="builder" id="{form_id}">
+    <form method="post" action="/" class="builder" id="{form_id}">
       <input type="hidden" name="token" value="{esc(token)}">{original}
       <div class="flow">
         <section><h3>1 · Source</h3><label>URL<input name="url" type="url" required value="{esc(url)}" placeholder="https://example.com"></label>
@@ -122,7 +136,7 @@ def workflow_form(config, token, url=None):
     </form>'''
 
 
-def render(config, token, message=''):
+def render(config, token, message='', preset=None):
     # A malformed local configuration can still be repaired in the raw JSON panel.
     try:
         validate_config(config)
@@ -133,13 +147,17 @@ def render(config, token, message=''):
         config = {'urls': []}
     urls = config.get('urls', []) if valid else []
     cards = ''.join(f'<details class="workflow"><summary>{esc(url)}</summary>{workflow_form(config, token, url)}</details>' for url in urls)
-    builder = workflow_form(config, token) if valid or config == {'urls': []} else ''
+    builder = workflow_form(config, token, preset=preset) if valid or config == {'urls': []} else ''
+    template_links = ''.join(f'<a href="/?template={key}">{esc(item["label"])}</a>' for key, item in TEMPLATES.items())
+    template_links += '<a href="/">Blank workflow</a>'
+    hint = f'<p class="template-hint">{esc(preset["hint"])}</p>' if preset else ''
     token_field = f'<input type="hidden" name="token" value="{esc(token)}">'
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Open Automation Hub</title><style>
     *{{box-sizing:border-box}}body{{margin:0;font:15px/1.5 system-ui,sans-serif;color:#172b39;background:#f2f5f6}}
     header{{background:#173d42;color:white;padding:22px max(18px,calc((100% - 1240px)/2));}}header h1{{margin:0;font-size:25px}}
     main{{max-width:1280px;margin:0 auto;padding:24px}}h2{{font-size:20px;margin:0 0 14px}}h3{{font-size:14px;margin:0 0 12px;color:#20665f}}
+    .templates{{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}}.templates a{{color:#196c63;border:1px solid #a4bcbf;border-radius:6px;padding:7px 11px;text-decoration:none}}.templates a:focus-visible{{outline:3px solid #e5a13e;outline-offset:2px}}.template-hint{{color:#526773;font-size:13px}}
     .panel,.workflow{{background:white;border:1px solid #cddbdc;border-radius:12px;padding:20px;margin-bottom:16px}}
     .workflow summary{{font-weight:600;overflow-wrap:anywhere;cursor:pointer}}.workflow .builder{{margin-top:16px}}
     .flow{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px;margin-bottom:15px}}
@@ -154,10 +172,10 @@ def render(config, token, message=''):
     @media(max-width:950px){{.flow{{grid-template-columns:1fr 1fr}}section::after{{display:none}}}}@media(max-width:540px){{main{{padding:12px}}.flow{{grid-template-columns:1fr}}.panel{{padding:14px}}}}
     </style></head><body><header><h1>Open Automation Hub</h1><span>Local workflow editor</span></header>
     <main>{f'<p role="status" class="notice">{esc(message)}</p>' if message else ''}
-    <div class="panel"><h2>New workflow</h2>{builder or '<p>Repair the configuration in Advanced JSON before adding workflows.</p>'}</div>
+    <div class="panel"><h2>New workflow</h2>{f'<nav aria-label="Workflow templates" class="templates">{template_links}</nav>{hint}' if builder else ""}{builder or '<p>Repair the configuration in Advanced JSON before adding workflows.</p>'}</div>
     <h2>Saved workflows · {len(urls)}</h2>{cards or '<p>No valid workflows configured.</p>'}
-    {f'<div class="panel"><h2>Monitor settings</h2><form method="post" class="settings">{token_field}<label>Polling interval (seconds)<input type="number" min="30" name="interval" required value="{esc(config.get("interval_seconds",300))}"></label><label><input type="checkbox" name="details" value="yes" {"checked" if config.get("include_details") else ""}>Include entry previews</label><button name="action" value="settings">Save settings</button></form></div>' if valid else ''}
-    <details class="panel" {'open' if not valid and config != {'urls': []} else ''}><summary>Advanced JSON</summary><form method="post">{token_field}
+    {f'<div class="panel"><h2>Monitor settings</h2><form method="post" action="/" class="settings">{token_field}<label>Polling interval (seconds)<input type="number" min="30" name="interval" required value="{esc(config.get("interval_seconds",300))}"></label><label><input type="checkbox" name="details" value="yes" {"checked" if config.get("include_details") else ""}>Include entry previews</label><button name="action" value="settings">Save settings</button></form></div>' if valid else ''}
+    <details class="panel" {'open' if not valid and config != {'urls': []} else ''}><summary>Advanced JSON</summary><form method="post" action="/">{token_field}
     <label for="config">Workflow configuration</label><textarea id="config" name="config">{esc(json.dumps(config, indent=2))}</textarea>
     <button name="action" value="json">Validate and save</button></form></details>
     <p>Restart the monitor after saving a configuration. The editor does not execute workflows.</p></main></body></html>'''
@@ -186,13 +204,13 @@ def handler_for(path, token, host):
             super().setup()
             self.connection.settimeout(10)
 
-        def respond(self, status, message=''):
+        def respond(self, status, message='', preset=None):
             try:
                 config = read_config(path)
             except (ValueError, OSError):
                 config = {'urls': []}
                 message = message or 'Could not read configuration; save a valid replacement.'
-            body = render(config, token, message).encode()
+            body = render(config, token, message, preset).encode()
             self.send_response(status)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.send_header('Content-Length', str(len(body)))
@@ -206,10 +224,23 @@ def handler_for(path, token, host):
             return self.headers.get('Host') == host and self.path == '/'
 
         def do_GET(self):
-            if not self.permitted():
+            try:
+                parts = urlsplit(self.path)
+            except ValueError:
+                self.send_error(400)
+                return
+            if self.headers.get('Host') != host or parts.path != '/' or parts.netloc:
                 self.send_error(403)
                 return
-            self.respond(200)
+            try:
+                query = parse_qs(parts.query, keep_blank_values=True, max_num_fields=1)
+                if query and (set(query) != {'template'} or len(query['template']) != 1 or
+                              query['template'][0] not in TEMPLATES):
+                    raise ValueError('Invalid template')
+            except ValueError:
+                self.send_error(400)
+                return
+            self.respond(200, preset=TEMPLATES.get(query['template'][0]) if query else None)
 
         def do_POST(self):
             if not self.permitted() or self.headers.get('Origin', f'http://{host}') != f'http://{host}':
