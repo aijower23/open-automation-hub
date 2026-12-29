@@ -3,9 +3,20 @@ import json
 import os
 import time
 import logging
+import re
+import argparse
+import xml.etree.ElementTree as ET
+import operator
+import math
+import smtplib
+import ssl
+from email.message import EmailMessage
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode, urlsplit
+
+
+VERSION = '0.2.0rc1'
 
 
 def fingerprint(data):
@@ -15,11 +26,11 @@ def fingerprint(data):
 def fetch(url):
     if urlsplit(url).scheme not in ('http', 'https'):
         raise ValueError('Only HTTP and HTTPS URLs are supported')
-    with urlopen(Request(url, headers={'User-Agent': 'OpenAutomationHub/0.1'}), timeout=20) as response:
+    with urlopen(Request(url, headers={'User-Agent': f'OpenAutomationHub/{VERSION}'}), timeout=20) as response:
         return response.read(5_000_001)
 
 
-def notify(message):
+def notify_telegram(message):
     token, chat = os.getenv('TELEGRAM_BOT_TOKEN'), os.getenv('TELEGRAM_CHAT_ID')
     if not token and not chat:
         print(message, flush=True)
@@ -32,36 +43,254 @@ def notify(message):
             raise RuntimeError('Telegram rejected notification')
 
 
-def check(url, state, fetcher=fetch, notifier=notify):
+def post_json(url, payload):
+    parts = urlsplit(url)
+    if parts.scheme != 'https' or not parts.hostname or parts.username is not None:
+        raise ValueError('Webhook must be an HTTPS URL without user credentials')
+    request = Request(url, data=json.dumps(payload).encode(),
+                      headers={'Content-Type': 'application/json'}, method='POST')
+    with urlopen(request, timeout=20) as response:
+        if not 200 <= response.status < 300:
+            raise RuntimeError('Webhook rejected notification')
+
+
+def notify_email(message):
+    host, sender, recipient = (os.environ[k] for k in
+                               ('SMTP_HOST', 'SMTP_FROM', 'SMTP_TO'))
+    email = EmailMessage()
+    email['From'], email['To'], email['Subject'] = sender, recipient, 'Open Automation Hub'
+    email.set_content(message)
+    with smtplib.SMTP_SSL(host, int(os.getenv('SMTP_PORT', '465')),
+                          timeout=20, context=ssl.create_default_context()) as client:
+        if os.getenv('SMTP_USER'):
+            client.login(os.environ['SMTP_USER'], os.environ['SMTP_PASSWORD'])
+        client.send_message(email)
+
+
+def notify(message):
+    channel = os.getenv('OAH_NOTIFICATION_CHANNEL', 'telegram')
+    if channel == 'telegram':
+        notify_telegram(message)
+    elif channel == 'console':
+        print(message, flush=True)
+    elif channel == 'email':
+        notify_email(message)
+    elif channel == 'discord':
+        post_json(os.environ['DISCORD_WEBHOOK_URL'],
+                  {'content': message[:1900], 'allowed_mentions': {'parse': []}})
+    elif channel == 'webhook':
+        post_json(os.environ['OAH_WEBHOOK_URL'], {'message': message})
+    else:
+        raise ValueError('Unknown notification channel')
+
+
+def feed_entries(data):
+    if re.search(br'<!\s*(DOCTYPE|ENTITY)', data, re.I) or b'\x00' in data:
+        raise ValueError('Unsupported XML declaration or encoding')
+    root = ET.fromstring(data)
+    if root.tag == 'rss':
+        nodes = root.findall('./channel/item')
+    elif root.tag == '{http://www.w3.org/2005/Atom}feed':
+        nodes = root.findall('{http://www.w3.org/2005/Atom}entry')
+    else:
+        raise ValueError('Expected RSS 2.0 or Atom feed')
+    entries = []
+    for node in nodes:
+        fields = {child.tag.rsplit('}', 1)[-1]: child.text or child.get('href', '')
+                  for child in node}
+        entries.append({k: fields[k] for k in ('id', 'guid', 'title', 'link') if k in fields})
+    return entries
+
+
+OPS = {'lt': operator.lt, 'le': operator.le, 'eq': operator.eq,
+       'ge': operator.ge, 'gt': operator.gt}
+
+
+def numeric_match(item, rule):
+    try:
+        for part in rule['path']:
+            item = item[part]
+    except (KeyError, IndexError, TypeError):
+        return False
+    return type(item) in (int, float) and OPS[rule['op']](item, rule['value'])
+
+
+def check(url, state, fetcher=fetch, notifier=notify, pattern=None, json_path=None, new_items=False, item_filter=None, include_details=False, feed=False, numeric_filter=None):
     data = fetcher(url)
     if len(data) > 5_000_000:
         raise ValueError('Response exceeds 5 MB')
+    key = url
+    if pattern is not None:
+        matches = [match.group(0) for match in re.finditer(pattern, data.decode('utf-8'))]
+        if not matches and not new_items:
+            raise ValueError('Monitoring pattern matched no content')
+        data = json.dumps(matches, ensure_ascii=False).encode('utf-8')
+        key = json.dumps([url, pattern])
+    if json_path is not None:
+        value = json.loads(data)
+        for part in json_path:
+            value = value[part]
+        data = json.dumps(value, sort_keys=True, ensure_ascii=False,
+                          separators=(',', ':'), allow_nan=False).encode('utf-8')
+        key = json.dumps([url, 'json', json_path])
+    if feed:
+        items = feed_entries(data)
+        data = json.dumps(items, sort_keys=True).encode()
+        key = json.dumps([url, 'feed'])
+    if new_items:
+        if feed:
+            pass
+        elif json_path is not None:
+            items = json.loads(data)
+            if not isinstance(items, list):
+                raise ValueError('New-item monitoring requires a JSON array')
+        elif pattern is not None:
+            items = matches
+        else:
+            raise ValueError('New-item monitoring requires structured extraction')
+        if numeric_filter is not None:
+            items = [item for item in items if numeric_match(item, numeric_filter)]
+            key = json.dumps([key, numeric_filter], sort_keys=True)
+        encoded = {json.dumps(item, sort_keys=True, ensure_ascii=False,
+                              allow_nan=False) for item in items}
+        if item_filter is not None:
+            encoded = {item for item in encoded if re.search(item_filter, item)}
+        key = json.dumps([key, 'new_items']) if item_filter is None else json.dumps([key, 'new_items', item_filter])
+        if key in state:
+            added = sorted(encoded - set(state[key]))
+            if added:
+                message = f'New entries ({len(added)}): {url}'
+                if include_details:
+                    details = '\n'.join('- ' + item[:300] for item in added[:10])
+                    message = (message + '\n' + details)[:3500]
+                notifier(message)
+        state[key] = sorted(encoded)
+        return
     digest = fingerprint(data)
-    if url in state and state[url] != digest:
+    if key in state and state[key] != digest:
         notifier(f'Website changed: {url}')
-    state[url] = digest
+    state[key] = digest
+
+
+def validate_config(config):
+    if not isinstance(config, dict):
+        raise ValueError('Configuration must be a JSON object')
+    interval = config.get('interval_seconds', 300)
+    if type(interval) is not int or interval < 30:
+        raise ValueError('Interval must be an integer of at least 30 seconds')
+    urls = config.get('urls')
+    if not isinstance(urls, list) or not urls:
+        raise ValueError('Provide a non-empty list of URLs')
+    for url in urls:
+        if not isinstance(url, str):
+            raise ValueError('Each URL must be a string')
+        parts = urlsplit(url)
+        if parts.scheme not in ('http', 'https') or not parts.hostname:
+            raise ValueError('Each URL must be an absolute HTTP or HTTPS URL')
+        if parts.username is not None or parts.password is not None:
+            raise ValueError('Credentials in URLs are not supported')
+    if len(set(urls)) != len(urls):
+        raise ValueError('Duplicate URLs are not supported')
+    patterns = config.get('patterns', {})
+    if not isinstance(patterns, dict):
+        raise ValueError('Patterns must be an object mapping URLs to regex strings')
+    for url, pattern in patterns.items():
+        if url not in urls or not isinstance(pattern, str) or not pattern:
+            raise ValueError('Each pattern must belong to a configured URL')
+        re.compile(pattern)
+    paths = config.get('json_paths', {})
+    if not isinstance(paths, dict):
+        raise ValueError('json_paths must be an object')
+    for url, path in paths.items():
+        if url not in urls or url in patterns or not isinstance(path, list):
+            raise ValueError('JSON paths require a configured URL without a regex pattern')
+        if any(type(part) not in (str, int) or
+               (type(part) is int and part < 0) for part in path):
+            raise ValueError('JSON path segments must be strings or non-negative integers')
+    feeds = config.get('feeds', [])
+    if not isinstance(feeds, list) or any(
+            not isinstance(url, str) or url not in urls or url in patterns or url in paths
+            for url in feeds):
+        raise ValueError('feeds must list configured URLs without other extraction')
+    item_urls = config.get('new_items', [])
+    if not isinstance(item_urls, list) or any(
+            not isinstance(url, str) or (url not in patterns and url not in paths and url not in feeds)
+            for url in item_urls):
+        raise ValueError('new_items must list URLs with regex or JSON extraction')
+    filters = config.get('item_filters', {})
+    if not isinstance(filters, dict):
+        raise ValueError('item_filters must be an object')
+    for url, pattern in filters.items():
+        if url not in item_urls or not isinstance(pattern, str) or not pattern:
+            raise ValueError('Item filters require new-item monitoring and a regex')
+        re.compile(pattern)
+    if type(config.get('include_details', False)) is not bool:
+        raise ValueError('include_details must be a boolean')
+    rules = config.get('numeric_filters', {})
+    if not isinstance(rules, dict):
+        raise ValueError('numeric_filters must be an object')
+    for url, rule in rules.items():
+        if (url not in item_urls or url not in paths or not isinstance(rule, dict)
+                or not isinstance(rule.get('path'), list)
+                or any(type(p) not in (str, int) or (type(p) is int and p < 0) for p in rule['path'])
+                or not isinstance(rule.get('op'), str) or rule['op'] not in OPS
+                or type(rule.get('value')) not in (int, float)
+                or not math.isfinite(rule['value'])):
+            raise ValueError('Invalid numeric filter')
+    return interval
 
 
 def main():
+    parser = argparse.ArgumentParser(description='Monitor HTTP resources for changes')
+    parser.add_argument('--version', action='version', version=f'Open Automation Hub {VERSION}')
+    parser.add_argument('--check-config', action='store_true', help='Validate configuration without contacting any URL')
+    parser.add_argument('--once', action='store_true', help='Run one polling cycle and exit')
+    parser.add_argument('--config', type=Path, default=Path('config.json'))
+    parser.add_argument('--state', type=Path, default=Path('state.json'))
+    args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
-    config = json.loads(Path('config.json').read_text())
-    interval = int(config.get('interval_seconds', 300))
-    if interval < 30:
-        raise ValueError('Minimum interval is 30 seconds')
-    path = Path('state.json')
-    state = json.loads(path.read_text()) if path.exists() else {}
+    try:
+        config = json.loads(args.config.read_text(encoding='utf-8'))
+        interval = validate_config(config)
+    except (OSError, ValueError, TypeError, OverflowError, re.error) as exc:
+        logging.error('Invalid or unreadable configuration (%s)', type(exc).__name__)
+        return 2
+    if args.check_config:
+        print('Configuration valid.')
+        return 0
+    path = args.state
+    try:
+        state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+        if not isinstance(state, dict) or any(
+            not isinstance(v, str) and not (isinstance(v, list) and all(isinstance(i, str) for i in v))
+            for v in state.values()
+        ):
+            raise ValueError('Invalid state structure')
+    except (OSError, ValueError) as exc:
+        logging.error('Invalid or unreadable state (%s); back it up before recovery', type(exc).__name__)
+        return 2
     while True:
+        failed = False
         for url in config['urls']:
             try:
-                check(url, state)
-                temp = path.with_suffix('.tmp')
-                temp.write_text(json.dumps(state, indent=2))
+                check(url, state, pattern=config.get('patterns', {}).get(url),
+                      json_path=config.get('json_paths', {}).get(url),
+                      new_items=url in config.get('new_items', []),
+                      item_filter=config.get('item_filters', {}).get(url),
+                      include_details=config.get('include_details', False),
+                      feed=url in config.get('feeds', []),
+                      numeric_filter=config.get('numeric_filters', {}).get(url))
+                temp = path.with_name(path.name + '.tmp')
+                temp.write_text(json.dumps(state, indent=2), encoding='utf-8')
                 temp.replace(path)
                 logging.info('Check completed')
             except Exception as exc:
+                failed = True
                 logging.warning('Check failed (%s)', type(exc).__name__)
+        if args.once:
+            return int(failed)
         time.sleep(interval)
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

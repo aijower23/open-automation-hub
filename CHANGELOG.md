@@ -1,0 +1,17 @@
+# Changelog
+
+## 0.2.0-rc.1 (2026-12-28)
+
+- Exclude local configuration and state from version control.
+- Add contribution and security guidance.
+- Add selective regex, JSON, RSS/Atom and numeric filtering.
+- Add new-entry detection, optional details, scheduled execution and notification channels.
+- Add non-root Docker image and local workflow editor.
+- Add automated unit, HTTP integration, Docker and browser checks.
+- Add offline configuration validation, version reporting and safe rejection of invalid state files.
+
+## 0.1.0 (prototype)
+
+- HTTP/HTTPS response change detection.
+- Terminal and optional Telegram notifications.
+- Local fingerprint persistence.

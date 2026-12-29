@@ -2,13 +2,25 @@
 
 An early-stage, self-hosted Python toolkit for monitoring websites and automating notifications. The goal is to make small automation workflows accessible without a paid platform.
 
-## Current features (prototype v0.1)
+## Use cases
+
+- Track price and availability changes across online stores.
+- Monitor public job listings, announcements and property listings.
+- Watch documentation, release notes and public status pages.
+- Detect changes in public HTTP API responses.
+
+The project is site-independent. Its long-term goal is a modular, self-hosted automation toolkit with configurable triggers, filters and actions. These use cases are examples, not guaranteed compatibility with every website.
+
+## Current features (v0.2.0 release candidate 1)
 
 - Monitor multiple HTTP/HTTPS URLs at configurable intervals.
 - Detect response-body changes using SHA-256 fingerprints.
 - Send change notifications to the terminal or optionally Telegram.
 - Persist fingerprints locally across restarts.
-- No third-party Python dependencies.
+- Selective text, JSON API and RSS/Atom monitoring with new-entry detection.
+- Text and numeric entry filters, optional previews and multiple notification providers.
+- Local four-step workflow editor and Docker image.
+- No third-party runtime Python dependencies.
 
 ## Quick start
 
@@ -28,7 +40,25 @@ cp config.example.json config.json
 python3 monitor.py
 ```
 
-Edit `config.json` to choose URLs and the polling interval (minimum 30 seconds). The first successful check establishes a baseline. Stop the monitor with Ctrl+C.
+Edit `config.json` to choose URLs and the polling interval (minimum 30 seconds). Run `python monitor.py --check-config` to validate it without fetching URLs, and `python monitor.py --version` to show the installed version. The first successful check establishes a baseline. Stop the monitor with Ctrl+C.
+
+## Scheduled execution
+
+Run `python monitor.py --once` for a single polling cycle, suitable for cron or Task Scheduler. Use `--config PATH` and `--state PATH` to isolate separate workflows. Keep custom local configuration and state files outside the repository. A failed check returns exit code 1 in one-shot mode; an invalid configuration or state file returns exit code 2.
+
+## Selective monitoring
+
+Optionally add a `patterns` object to your configuration to monitor only matching parts of UTF-8 response bodies:
+
+```json
+{
+  "interval_seconds": 300,
+  "urls": ["https://example.com/"],
+  "patterns": {"https://example.com/": "<price>[0-9]+</price>"}
+}
+```
+
+Patterns use Python regular expressions and compare all full matches in document order. No matches are treated as a failed check, preserving the previous baseline. Use only trusted patterns; complex expressions may be slow. The example is illustrative, not a live product feed.
 
 ## Optional Telegram notifications
 
@@ -50,15 +80,14 @@ python -m unittest discover -s tests -v
 
 ## Limitations
 
-This prototype compares entire response bodies, so dynamic content can trigger false positives. It does not render JavaScript, extract individual products, or provide a graphical interface. It is intended for local, single-process use. Monitor only permitted URLs and respect site terms and rate limits.
+By default the prototype compares entire response bodies, so dynamic content can trigger false positives. Optional regex patterns can reduce this noise. It does not render JavaScript or automatically infer product data; users configure extraction rules. It is intended for local, single-process use. Monitor only permitted URLs and respect site terms and rate limits.
 
 ## Roadmap
 
-- Selective HTML monitoring and filtering
-- Structured API data processing
-- Additional notification providers
-- Configurable automation workflows
-- Web dashboard
+- Structured HTML selectors and optional JavaScript rendering
+- Stable entry identifiers and persistent event history
+- Multiple actions per workflow and independent schedules
+- Dashboard with execution controls and status
 
 ## Contributing
 
@@ -66,4 +95,83 @@ Issues and pull requests are welcome. Please describe proposed changes and inclu
 
 ## License
 
-MIT (select the MIT license when creating the GitHub repository).
+MIT. See LICENSE.
+
+## JSON API monitoring
+
+For a JSON endpoint, add a configuration entry such as:
+
+```json
+{
+  "urls": ["https://example.com/api/status"],
+  "json_paths": {"https://example.com/api/status": ["service", "status"]}
+}
+```
+
+Use string keys for objects and non-negative integer indices for arrays. An empty path monitors the entire JSON document. Object key order and whitespace do not trigger notifications. Missing paths fail the check without replacing the baseline. Do not combine a regex pattern and a JSON path for the same URL. The example endpoint is illustrative.
+
+## New-entry detection
+
+Add `"new_items": ["https://example.com/api/status"]` to the JSON example above when the selected value is an array. This mode also supports regex matches. It compares unique complete entries against the previous successful snapshot and notifies only when entries appear. Reordering and removal alone do not notify. An entry that disappears and later returns counts as new. The initial snapshot does not notify. Empty extraction results are accepted in this mode; a broken regex may therefore resemble an empty list. Notifications contain the count and source URL by default.
+
+### Filtering and notification details
+
+For URLs in `new_items`, optionally configure `"item_filters": {"https://example.com/api/status": "(?i)available"}` to include only entries whose JSON representation matches the expression. Set `"include_details": true` to include previews of up to ten new entries in each notification. Keep this disabled for sensitive data. Text filters use trusted Python regular expressions. Use numeric conditions (below) for price thresholds.
+
+## RSS and Atom
+
+Add a feed URL to both `urls` and `feeds`. Add it to `new_items` to receive notifications only for newly appearing entries. RSS 2.0 and Atom are supported; entries are compared using their available ID, GUID, title and link fields. Changes to those fields can count as new entries.
+
+## Numeric conditions
+
+For a JSON array monitored in new-item mode, add a condition such as:
+
+```json
+"numeric_filters": {
+  "https://example.com/api/items": {"path": ["price"], "op": "lt", "value": 100}
+}
+```
+
+Operators: lt, le, eq, ge, gt. Missing or non-numeric values are excluded. This is a configuration fragment; the URL must also appear in urls, json_paths and new_items.
+
+## Notification channels
+
+Set the environment variable `OAH_NOTIFICATION_CHANNEL` to one of:
+
+| Channel | Environment variables |
+| --- | --- |
+| telegram (default) | TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID |
+| console | None |
+| email | SMTP_HOST, SMTP_FROM, SMTP_TO; optional SMTP_PORT (465), SMTP_USER and SMTP_PASSWORD |
+| discord | DISCORD_WEBHOOK_URL |
+| webhook | OAH_WEBHOOK_URL |
+
+Email uses implicit TLS. Webhooks require HTTPS and receive a JSON object with a message field (Discord receives content instead). One channel is selected per process. Never commit credentials or webhook URLs.
+
+## Docker
+
+Build with `docker build -t open-automation-hub .`. Create a local data directory containing config.json and grant container UID 10001 write access to that directory. Run:
+
+```sh
+docker run --rm --mount type=bind,source="$(pwd)/data",target=/data open-automation-hub --once
+```
+
+Omit --once for continuous polling. Supply notification credentials using a private environment file outside the repository. The container runs as a non-root user.
+
+## Local browser editor
+
+Run `python editor.py` and open http://127.0.0.1:8765. Create and edit website, regex, JSON API or RSS/Atom workflows using four connected form sections: source, extraction, trigger/filter and notification. Set text or numeric conditions for new entries, and adjust the polling interval or preview settings. Expand saved workflows to edit or remove them (at least one valid URL must remain). Advanced JSON remains available. Notifications use the channel configured in the monitor process environment. Restart the monitor after saving. This is a single-user linear workflow editor, not a hosted service or arbitrary drag-and-drop graph builder. Do not expose it through a proxy or public port.
+
+### Integration tests
+
+The test suite includes real local HTTP requests, CLI runs and configuration form submissions. An optional Playwright browser smoke test is run by GitHub Actions; it needs Chromium and Playwright only for development. External notification providers need user-supplied credentials and are unit-tested with mocks, not live accounts.
+
+## Upgrading from v0.1
+
+1. Stop the monitor and back up your local `config.json` and `state.json`.
+2. Download the new source version, keeping your private configuration and state separate.
+3. Run `python monitor.py --version` and `python monitor.py --check-config`.
+4. Start the monitor with the existing state. Unchanged whole-page workflows keep their baseline; new extraction rules establish a fresh baseline on their first successful check.
+5. If notification credentials are configured, verify delivery in a test workflow before relying on it.
+
+This release candidate is intended for evaluation. Third-party notification delivery requires a live account test; browser-rendered websites and arbitrary multi-step automations are not supported yet.
